@@ -11,6 +11,7 @@ import { formatBdt } from "@/lib/pricing";
 
 type SavedAddress = { _id?: string; label?: string; name: string; phone: string; address: string; isDefault: boolean };
 type AddressFields = { name: string; phone: string; address: string; notes: string };
+type DeliveryLocation = { latitude: number; longitude: number };
 type CoinConfigResponse = {
   wallet?: { balanceCoins?: number };
   settings?: { coinRedemption?: { minimumRedeemCoins?: number; coinsPer1Taka?: number; maxRedeemPercentPerOrder?: number } };
@@ -39,6 +40,9 @@ export function CheckoutPage() {
   const [voucherStatus, setVoucherStatus] = useState<"" | "checking" | "valid" | "error">("");
   const [voucherMessage, setVoucherMessage] = useState("");
   const [addressFields, setAddressFields] = useState<AddressFields>({ name: "", phone: "", address: "", notes: "" });
+  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationError, setLocationError] = useState("");
   const [deliveryArea, setDeliveryArea] = useState<"inside_dhaka" | "outside_dhaka">("inside_dhaka");
   const [paymentMethod, setPaymentMethod] = useState<"COD" | "BKASH" | "NAGAD" | "ROCKET" | "BANK">("COD");
   const [paymentSenderNumber, setPaymentSenderNumber] = useState("");
@@ -142,6 +146,33 @@ export function CheckoutPage() {
   const activeMethod = enabledMethods.find((m) => m.method === paymentMethod) ?? enabledMethods[0];
   const selectedPayment = activeMethod?.method ?? "";
 
+  function captureDeliveryLocation() {
+    setLocationError("");
+    if (!navigator.geolocation) {
+      setLocationError("এই ব্রাউজারে location পাওয়া যাচ্ছে না। লোকেশন ছাড়াই অর্ডার করতে পারবেন। (Location is unavailable in this browser. You can order without it.)");
+      return;
+    }
+    setLocationLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) {
+          setLocationError("সঠিক location পাওয়া যায়নি। চাইলে location ছাড়া অর্ডার করতে পারবেন। (Could not get a valid location. You can order without it.)");
+          setLocationLoading(false);
+          return;
+        }
+        setDeliveryLocation({ latitude: coords.latitude, longitude: coords.longitude });
+        setLocationLoading(false);
+      },
+      (reason) => {
+        setLocationError(reason.code === reason.PERMISSION_DENIED
+          ? "Location permission দেওয়া হয়নি। চাইলে permission দিয়ে আবার চেষ্টা করুন, অথবা location ছাড়াই অর্ডার করুন। (Location permission was denied. Allow it and try again, or order without location.)"
+          : "Location পাওয়া যায়নি। চাইলে location ছাড়াই অর্ডার করতে পারবেন। (Could not get your location. You can order without it.)");
+        setLocationLoading(false);
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
+    );
+  }
+
   async function applyVoucher() {
     const code = voucherCode.trim();
     if (!code) return;
@@ -186,6 +217,7 @@ export function CheckoutPage() {
             area: areaLabel,
             address: addressFields.address,
             notes: addressFields.notes,
+            ...(deliveryLocation ? { location: deliveryLocation } : {}),
           },
           items: checkoutItems.map((line) => ({ productId: line.id, ...(line.variantId ? { variantId: line.variantId } : {}), quantity: line.quantity })),
           paymentMethod: payMethod,
@@ -216,11 +248,24 @@ export function CheckoutPage() {
       <form className="form-card checkout-form" onSubmit={submit}>
         <h2 style={{ marginTop: 0 }}>{t("deliveryDetails")}</h2>
         {error && <p className="form-error">{error}</p>}
-        {customerSignedIn && savedAddresses.length > 0 && <div className="field"><label htmlFor="savedAddress">{t("savedAddresses")}</label><select id="savedAddress" value={savedAddressId} onChange={(e) => { const a = savedAddresses.find((x) => x._id === e.target.value); setSavedAddressId(e.target.value); if (a) setAddressFields((c) => ({ ...c, name: a.name, phone: a.phone, address: a.address })); }}><option value="">{t("newDeliveryAddress")}</option>{savedAddresses.map((a, i) => <option key={a._id ?? i} value={a._id ?? ""}>{a.label || a.name}</option>)}</select></div>}
+        {customerSignedIn && savedAddresses.length > 0 && <div className="field"><label htmlFor="savedAddress">{t("savedAddresses")}</label><select id="savedAddress" value={savedAddressId} onChange={(e) => { const a = savedAddresses.find((x) => x._id === e.target.value); setSavedAddressId(e.target.value); setDeliveryLocation(null); if (a) setAddressFields((c) => ({ ...c, name: a.name, phone: a.phone, address: a.address })); }}><option value="">{t("newDeliveryAddress")}</option>{savedAddresses.map((a, i) => <option key={a._id ?? i} value={a._id ?? ""}>{a.label || a.name}</option>)}</select></div>}
         <div className="field"><label htmlFor="name">পুরো নাম (Full Name) *</label><input id="name" name="name" autoComplete="name" value={addressFields.name} onChange={(e) => setAddressFields((c) => ({ ...c, name: e.target.value }))} required minLength={2} maxLength={120} /></div>
         <div className="field"><label htmlFor="phone">ফোন নম্বর (Phone Number) *</label><input id="phone" name="phone" type="tel" autoComplete="tel" value={addressFields.phone} onChange={(e) => setAddressFields((c) => ({ ...c, phone: e.target.value }))} required minLength={6} maxLength={30} /></div>
         <div className="field"><label htmlFor="deliveryArea">ডেলিভারি এলাকা (Delivery Area) *</label><select id="deliveryArea" value={deliveryArea} onChange={(e) => setDeliveryArea(e.target.value as "inside_dhaka" | "outside_dhaka")} required><option value="inside_dhaka">ঢাকার ভেতরে (Inside Dhaka)</option><option value="outside_dhaka">ঢাকার বাইরে (Outside Dhaka)</option></select><small className="subtle">{deliveryConfig.deliveryChargeEnabled ? `এলাকা অনুযায়ী ডেলিভারি চার্জ হবে।${deliveryConfig.freeDeliveryEnabled ? ` ${formatBdt(deliveryConfig.freeDeliveryThreshold)} বা তার বেশি অর্ডারে অতিরিক্ত ফ্রি ডেলিভারি প্রযোজ্য।` : ""}` : "সব অর্ডারে ফ্রি ডেলিভারি চালু আছে।"}</small></div>
-        <div className="field"><label htmlFor="address">সম্পূর্ণ ঠিকানা (Full Address) *</label><textarea id="address" name="address" autoComplete="street-address" value={addressFields.address} onChange={(e) => setAddressFields((c) => ({ ...c, address: e.target.value }))} required minLength={5} maxLength={500} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, থানা/জেলা" /></div>
+        <div className="field"><label htmlFor="address">সম্পূর্ণ ঠিকানা (Full Address) *</label><textarea id="address" name="address" autoComplete="street-address" value={addressFields.address} onChange={(e) => { setAddressFields((c) => ({ ...c, address: e.target.value })); setDeliveryLocation(null); }} required minLength={5} maxLength={500} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, থানা/জেলা (House/Holding, Road, Area, Thana/District)" /></div>
+        <div className="field">
+          <span>ডেলিভারির লোকেশন (Delivery Location — Optional)</span>
+          <small className="subtle">বর্তমান অবস্থান দিলে ডেলিভারি কর্মী আপনাকে সহজে খুঁজে পাবেন। এটি একবারের location; live tracking নয়। না দিলেও অর্ডার করতে কোনো সমস্যা হবে না। (Share your current location to help the delivery person find you. This is a one-time location, not live tracking. You can still place your order without it.)</small>
+          <small className="subtle">আপনি location না দিলে ঠিকানাটি OpenStreetMap-এর public Nominatim service-এ পাঠিয়ে map coordinates খোঁজা হতে পারে; coordinates না পেলেও order হবে। (If you do not share a location, your address may be sent to the public OpenStreetMap Nominatim service to find map coordinates. Your order will still be placed if none are found.)</small>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" className="button-secondary" onClick={captureDeliveryLocation} disabled={locationLoading || busy}>
+              {locationLoading ? "লোকেশন নেওয়া হচ্ছে… (Getting location…)" : deliveryLocation ? "লোকেশন আবার নিন (Refresh location)" : "বর্তমান লোকেশন যোগ করুন (Use current location)"}
+            </button>
+            {deliveryLocation && <button type="button" className="button-secondary" onClick={() => setDeliveryLocation(null)}>লোকেশন সরান (Remove location)</button>}
+          </div>
+          {deliveryLocation && <small className="subtle" role="status">লোকেশন অর্ডারের সঙ্গে যুক্ত হবে। (Your location will be included with your order.)</small>}
+          {locationError && <small className="form-error" role="status">{locationError}</small>}
+        </div>
         <div className="field"><label htmlFor="notes">অর্ডার নোট (Order Note) — ঐচ্ছিক</label><textarea id="notes" name="notes" value={addressFields.notes} onChange={(e) => setAddressFields((c) => ({ ...c, notes: e.target.value }))} maxLength={2000} placeholder="ডেলিভারি সম্পর্কিত বিশেষ নির্দেশনা থাকলে লিখুন" /></div>
 
         <fieldset className="checkout-payment-options">

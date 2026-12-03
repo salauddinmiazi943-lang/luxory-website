@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Search, ShoppingBag, UserRound, Menu, X, ChevronDown } from "lucide-react";
 import { useStore } from "@/components/store-context";
+import { PUBLIC_SITE_CONFIG } from "@/config/site";
 
 type ProductSuggestion = { slug: string; title: { en: string; bn?: string } };
 
@@ -54,11 +55,11 @@ export function SiteHeader() {
   };
   return (
     <header className="site-header">
-      <div className="topline"><div className="wrap top-line-inner"><span>{t("topline")}</span><div className="top-links"><Link href="/contact">{t("contact")}</Link><button onClick={() => setLocale(locale === "en" ? "bn" : "en")}>{locale === "en" ? "বাংলা" : "English"}</button></div></div></div>
+      <div className="topline"><div className="wrap top-line-inner"><span>{t("topline")}</span><div className="top-links"><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl}>{t("contact")}</Link><button onClick={() => setLocale(locale === "en" ? "bn" : "en")}>{locale === "en" ? "বাংলা" : "English"}</button></div></div></div>
       <div className="wrap main-header">
         <button aria-label="Toggle navigation" className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
         <Link className="brand" href="/" aria-label="Luxora Global Trade">
-          <Image src="/images/luxora-logo-removebg-preview.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="(max-width: 650px) 160px, (max-width: 900px) 200px, 260px" priority />
+          <Image src="/luxora-logo.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="(max-width: 650px) 160px, (max-width: 900px) 200px, 260px" priority />
         </Link>
         <form
           className="search-box"
@@ -108,7 +109,7 @@ export function SiteHeader() {
       </div>
       <nav className={`nav-bar ${menuOpen ? "nav-open" : ""}`}><div className="wrap nav-inner">
         <Link className="nav-category" href="/products"><Menu size={16} />{t("allCategories")}<ChevronDown size={14} /></Link>
-        <Link href="/products">{t("products")}</Link><Link href="/blog">{t("blog")}</Link>        <Link href="/products?sort=bestSeller">{t("bestSeller")}</Link><Link href="/products?sort=new">{t("newArrival")}</Link><Link href="/products?sort=offer">{t("todayOffer")}</Link><Link href="/vendor-application">{t("applyVendor")}</Link><Link href="/reseller">{t("reseller")}</Link><Link href="/wholesaler">{t("wholesaler")}</Link><Link href="/contact">{t("contact")}</Link>
+        <Link href="/products">{t("products")}</Link><Link href="/blog">{t("blog")}</Link>        <Link href="/products?sort=bestSeller">{t("bestSeller")}</Link><Link href="/products?sort=new">{t("newArrival")}</Link><Link href="/products?sort=offer">{t("todayOffer")}</Link><Link href="/vendor-application">{t("applyVendor")}</Link><Link href="/reseller">{t("reseller")}</Link><Link href="/wholesaler">{t("wholesaler")}</Link><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl}>{t("contact")}</Link>
       </div></nav>
     </header>
   );

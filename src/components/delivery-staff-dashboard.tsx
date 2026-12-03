@@ -1,20 +1,45 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { DeliveryMap, type DeliveryMapPoint } from "@/components/delivery-map";
 
 type DeliveryOrder = {
   _id: string;
   status: string;
+  progress?: string;
   total: number;
   paymentMethod: string;
-  customerInfo: { name: string; phone: string; address: string; division?: string; district?: string; upazila?: string; union?: string; area?: string };
+  cod?: { due: number; collected: number; settled: number; discrepancy: number; collectedAt?: string; settledAt?: string };
+  customerInfo: { name: string; phone: string; address: string; division?: string; district?: string; upazila?: string; union?: string; area?: string; location?: { latitude: number; longitude: number } };
   items: { title: string; variantLabel?: string; unit: string; quantity: number; unitPrice: number; status: string }[];
 };
 type Counts = { assigned: number; pending: number; completed: number; failed: number };
 type Profile = { employeeId: string; name: string; email: string; phone: string; address: string };
 
 const emptyCounts: Counts = { assigned: 0, pending: 0, completed: 0, failed: 0 };
+
+function paymentMethodLabel(method: string) {
+  const labels: Record<string, string> = {
+    COD: "COD",
+    BKASH: "bKash",
+    NAGAD: "Nagad",
+    ROCKET: "Rocket",
+    BANK: "Bank",
+  };
+  return labels[method] ?? method;
+}
+
+function deliveryProgressLabel(progress: string) {
+  const labels: Record<string, string> = {
+    assigned: "Assigned",
+    picked_up: "Picked up",
+    out_for_delivery: "Out for delivery",
+    delivered: "Delivered",
+    failed: "Failed",
+  };
+  return labels[progress] ?? progress;
+}
 
 export function DeliveryStaffDashboard() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -24,7 +49,18 @@ export function DeliveryStaffDashboard() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [trackingEnabled, setTrackingEnabled] = useState(false);
+  const [trackingError, setTrackingError] = useState("");
+  const [liveLocation, setLiveLocation] = useState<{ latitude: number; longitude: number; updatedAt: string } | null>(null);
+  const locationUpdateRef = useRef<Promise<void> | null>(null);
   const router = useRouter();
+
+  const clearReportedLocation = useCallback(async () => {
+    await locationUpdateRef.current;
+    const response = await fetch("/api/delivery/location", { method: "DELETE", keepalive: true, signal: AbortSignal.timeout(5_000) });
+    const result = await response.json() as { error?: string };
+    if (!response.ok) throw new Error(result.error || "Could not clear your shared location");
+  }, []);
 
   const loadOrders = useCallback(async () => {
     const response = await fetch("/api/delivery/orders");
@@ -58,6 +94,7 @@ export function DeliveryStaffDashboard() {
         if (!profileResponse.ok || !profileResult.profile) throw new Error(profileResult.error || "Could not load your profile");
         if (!active) return;
         setProfile(profileResult.profile);
+        setTrackingEnabled(true);
         await loadOrders();
       } catch (reason) {
         if (active) setError(reason instanceof Error ? reason.message : "Could not load delivery dashboard");
@@ -69,7 +106,95 @@ export function DeliveryStaffDashboard() {
     return () => { active = false; };
   }, [loadOrders, router]);
 
-  async function updateDelivery(order: DeliveryOrder, action: "delivered" | "failed") {
+  useEffect(() => {
+    if (!profile) return;
+    let active = true;
+    const refresh = () => {
+      void loadOrders().catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not refresh assigned orders");
+      });
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [loadOrders, profile]);
+
+  useEffect(() => {
+    if (!trackingEnabled || !profile?.employeeId) return;
+    let active = true;
+    let requestPending = false;
+    const reportLocation = () => {
+      if (!active || requestPending) return;
+      if (!navigator.geolocation) {
+        setTrackingError("This browser does not support location sharing.");
+        setTrackingEnabled(false);
+        return;
+      }
+      requestPending = true;
+      navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+        if (!active) {
+          requestPending = false;
+          return;
+        }
+        const update = (async () => {
+          try {
+            const response = await fetch("/api/delivery/location", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ latitude: coords.latitude, longitude: coords.longitude }),
+              signal: AbortSignal.timeout(8_000),
+            });
+            const result = await response.json() as { error?: string; updatedAt?: string };
+            if (!response.ok) throw new Error(result.error || "Could not update your location");
+            if (active) {
+              setLiveLocation({ latitude: coords.latitude, longitude: coords.longitude, updatedAt: result.updatedAt ?? new Date().toISOString() });
+              setTrackingError("");
+            }
+          } catch (reason) {
+            if (active) setTrackingError(reason instanceof Error ? reason.message : "Could not update your location");
+          } finally {
+            requestPending = false;
+          }
+        })();
+        locationUpdateRef.current = update;
+        void update.then(() => {
+          if (locationUpdateRef.current === update) locationUpdateRef.current = null;
+        });
+      }, (reason) => {
+        requestPending = false;
+        if (active) {
+          setTrackingError(reason.code === reason.PERMISSION_DENIED
+            ? "Location permission was denied. Allow location access in your browser to start sharing."
+            : "Could not read your current location. Keep this dashboard open and try again.");
+          if (reason.code === reason.PERMISSION_DENIED) setTrackingEnabled(false);
+        }
+      }, { enableHighAccuracy: true, maximumAge: 5_000, timeout: 10_000 });
+    };
+    reportLocation();
+    const timer = window.setInterval(reportLocation, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      void clearReportedLocation().catch((reason: unknown) => {
+        console.warn("Could not clear the delivery staff location when tracking stopped.", reason);
+      });
+    };
+  }, [clearReportedLocation, profile?.employeeId, trackingEnabled]);
+
+  useEffect(() => {
+    if (!trackingEnabled) return;
+    const clearLocationOnExit = () => {
+      void clearReportedLocation().catch((reason: unknown) => {
+        console.warn("Could not clear the delivery staff location when leaving the dashboard.", reason);
+      });
+    };
+    window.addEventListener("pagehide", clearLocationOnExit);
+    return () => window.removeEventListener("pagehide", clearLocationOnExit);
+  }, [clearReportedLocation, trackingEnabled]);
+
+  async function updateDelivery(order: DeliveryOrder, action: "picked_up" | "out_for_delivery" | "delivered" | "failed") {
     setError("");
     setNotice("");
     const reason = action === "failed" ? window.prompt("Required reason for failed delivery") : null;
@@ -79,7 +204,9 @@ export function DeliveryStaffDashboard() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(action === "failed"
         ? { action, reason: reason?.trim() }
-        : { action, notes: "", notifyCustomer: false }),
+        : action === "picked_up" || action === "out_for_delivery"
+          ? { action: "progress", status: action }
+          : { action, notes: "", notifyCustomer: false }),
     });
     const result = await response.json() as { error?: string };
     if (!response.ok) {
@@ -91,6 +218,34 @@ export function DeliveryStaffDashboard() {
       await loadOrders();
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not refresh assigned orders");
+    }
+  }
+
+  async function recordCODCollection(order: DeliveryOrder) {
+    const rawAmount = window.prompt(
+      `Total COD collected (due ৳${order.cod?.due.toLocaleString("en-BD") ?? order.total.toLocaleString("en-BD")})`,
+      String(order.cod?.collected ?? 0),
+    );
+    if (rawAmount === null) return;
+    const amount = Number(rawAmount);
+    if (!rawAmount.trim() || !Number.isFinite(amount) || amount < 0) {
+      setError("Enter a valid collected amount.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/orders/${order._id}/delivery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "record_order_cod", amount }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not record COD collection");
+      setNotice(`COD collection recorded for order #${order._id.slice(-8).toUpperCase()}.`);
+      await loadOrders();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not record COD collection");
     }
   }
 
@@ -119,16 +274,58 @@ export function DeliveryStaffDashboard() {
   }
 
   async function signOut() {
-    const response = await fetch("/api/auth/logout", { method: "POST" });
-    if (!response.ok) {
-      setError("Could not sign out. Please try again.");
-      return;
+    if (trackingEnabled) {
+      try {
+        await clearReportedLocation();
+      } catch (reason) {
+        setTrackingError(reason instanceof Error ? reason.message : "Location could not be cleared immediately; it will stop appearing after it becomes stale.");
+      }
+      setTrackingEnabled(false);
     }
-    window.dispatchEvent(new Event("eshop:auth-changed"));
-    router.replace("/account");
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        setError("Could not sign out. Please try again.");
+        return;
+      }
+      window.dispatchEvent(new Event("eshop:auth-changed"));
+      router.replace("/account");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not sign out. Please try again.");
+    }
+  }
+
+  async function stopLocationTracking() {
+    setTrackingEnabled(false);
+    setLiveLocation(null);
+    setTrackingError("");
+    try {
+      await clearReportedLocation();
+    } catch (reason) {
+      setTrackingError(reason instanceof Error ? reason.message : "Could not stop location sharing");
+    }
   }
 
   if (loading) return <div className="page-shell"><p className="subtle">Loading delivery dashboard…</p></div>;
+
+  const mapPoints: DeliveryMapPoint[] = [
+    ...(liveLocation ? [{
+      id: "delivery-staff-current",
+      kind: "staff" as const,
+      latitude: liveLocation.latitude,
+      longitude: liveLocation.longitude,
+      title: "Your current location",
+      details: `Updated ${new Date(liveLocation.updatedAt).toLocaleTimeString()}`,
+    }] : []),
+    ...orders.flatMap((order) => order.customerInfo.location ? [{
+      id: `order-${order._id}`,
+      kind: "order" as const,
+      latitude: order.customerInfo.location.latitude,
+      longitude: order.customerInfo.location.longitude,
+      title: `Order #${order._id.slice(-8).toUpperCase()}`,
+      details: `${order.customerInfo.name} · ${order.status} · ${order.progress ?? "assigned"}`,
+    }] : []),
+  ];
 
   return <div className="page-shell delivery-dashboard">
     <header className="delivery-dashboard-heading">
@@ -147,21 +344,46 @@ export function DeliveryStaffDashboard() {
         <span>{label}</span><strong>{count}</strong>
       </article>)}
     </section>
+    <section className="delivery-tracking-panel" aria-label="Your live location and delivery destinations">
+      <div className="delivery-tracking-heading">
+        <div>
+          <h2>Live location & delivery map</h2>
+          <p className="subtle">After you sign in, your browser asks for location permission. If allowed, authorized admins can see your current location while this dashboard is open; updates are sent about every 10 seconds. Sharing stops when you stop it, navigate away, or sign out.</p>
+        </div>
+        {trackingEnabled
+          ? <button className="button-secondary" type="button" onClick={() => void stopLocationTracking()}>Stop sharing</button>
+          : <button className="button-primary" type="button" onClick={() => { setTrackingError(""); setTrackingEnabled(true); }}>Enable live location</button>}
+      </div>
+      {trackingError && <p className="form-error" role="alert">{trackingError}</p>}
+      {trackingEnabled && liveLocation && <p className="delivery-meta" role="status">Last location update: {new Date(liveLocation.updatedAt).toLocaleTimeString()}</p>}
+      <span className="delivery-map-legend"><i className="delivery-map-dot is-staff" /> You <i className="delivery-map-dot is-order" /> Assigned order</span>
+      <DeliveryMap points={mapPoints} label="Your current location and assigned delivery destinations" />
+      {orders.some((order) => !order.customerInfo.location) && <p className="delivery-tracking-warning">Some assigned orders do not have map coordinates. Use the address details to locate them.</p>}
+    </section>
     <section className="delivery-orders-section">
       <h2>Assigned orders</h2>
       {orders.length === 0 ? <p className="subtle">No orders are currently assigned to you.</p> : <div className="delivery-order-list">{orders.map((order) => <article className="delivery-order-card" key={order._id}>
-        <header><div><p className="eyebrow">ORDER #{order._id.slice(-8).toUpperCase()}</p><span className="status-pill">{order.status}</span></div><strong>COD ৳{order.total.toLocaleString("en-BD")}</strong></header>
+        <header><div><p className="eyebrow">ORDER #{order._id.slice(-8).toUpperCase()}</p><span className="status-pill">{order.status}</span></div><strong>{paymentMethodLabel(order.paymentMethod)} ৳{order.total.toLocaleString("en-BD")}</strong></header>
+        <p className="delivery-meta">Delivery progress: <strong>{deliveryProgressLabel(order.progress ?? "assigned")}</strong></p>
+        {order.paymentMethod === "COD" && order.cod && <p className="delivery-meta">COD due ৳{order.cod.due.toLocaleString("en-BD")} · collected ৳{order.cod.collected.toLocaleString("en-BD")}{order.cod.settledAt ? ` · settled ৳${order.cod.settled.toLocaleString("en-BD")}` : ""}</p>}
         <div className="delivery-customer-details">
           <strong>{order.customerInfo.name}</strong>
           <a href={`tel:${order.customerInfo.phone}`}>{order.customerInfo.phone}</a>
           <address>{[order.customerInfo.address, order.customerInfo.area, order.customerInfo.union, order.customerInfo.upazila, order.customerInfo.district, order.customerInfo.division].filter(Boolean).join(", ")}</address>
+          {order.customerInfo.location && <a href={`https://www.google.com/maps/search/?api=1&query=${order.customerInfo.location.latitude},${order.customerInfo.location.longitude}`} target="_blank" rel="noopener noreferrer">Open customer location in Maps</a>}
         </div>
         <div className="delivery-order-items"><strong>Order details</strong>{order.items.map((item, index) => <p key={`${item.title}-${index}`}>
           {item.title}{item.variantLabel ? ` (${item.variantLabel})` : ""} × {item.quantity} {item.unit} · ৳{item.unitPrice.toLocaleString("en-BD")} each
         </p>)}</div>
-        {(order.status === "shipped" || order.status === "failed") && <div className="delivery-order-actions">
-          <button className="button-primary" onClick={() => void updateDelivery(order, "delivered")}>Mark delivered</button>
-          {order.status === "shipped" && <button className="button-secondary" onClick={() => void updateDelivery(order, "failed")}>Mark failed</button>}
+        {((order.status === "shipped" || order.status === "failed") || (order.status === "delivered" && order.paymentMethod === "COD" && Boolean(order.cod) && !order.cod?.settledAt)) && <div className="delivery-order-actions">
+          {(order.progress ?? "assigned") === "assigned" && <button className="button-primary" onClick={() => void updateDelivery(order, "picked_up")}>Start delivery / picked up</button>}
+          {order.progress === "failed" && <button className="button-primary" onClick={() => void updateDelivery(order, "picked_up")}>Start delivery retry</button>}
+          {order.progress === "picked_up" && <button className="button-primary" onClick={() => void updateDelivery(order, "out_for_delivery")}>Mark out for delivery</button>}
+          {order.progress === "out_for_delivery" && <>
+            <button className="button-primary" onClick={() => void updateDelivery(order, "delivered")}>Complete order</button>
+            <button className="button-secondary" onClick={() => void updateDelivery(order, "failed")}>Mark failed</button>
+          </>}
+          {order.status === "delivered" && order.paymentMethod === "COD" && order.cod && !order.cod.settledAt && <button className="button-secondary" onClick={() => void recordCODCollection(order)}>{order.cod.collectedAt ? "Update collected COD" : "Record collected COD"}</button>}
         </div>}
       </article>)}</div>}
     </section>

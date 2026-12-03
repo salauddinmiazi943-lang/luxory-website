@@ -31,7 +31,9 @@ A bilingual (English/Bangla) electronics storefront built with Next.js App Route
 | `SUPER_ADMIN_NAME` | Name for the initial super-admin |
 | `SUPER_ADMIN_EMAIL` | Email for the initial super-admin |
 | `SUPER_ADMIN_PASSWORD` | Initial super-admin password (12+ characters) |
-| `NEXT_PUBLIC_SITE_URL` | Canonical site URL used for metadata |
+| `NEXT_PUBLIC_SITE_URL` | HTTPS production URL used for metadata, sitemap links and product contact links |
+| `WHATSAPP_BUSINESS_NUMBER` | Default international WhatsApp number (digits only); admins can update it in WhatsApp Settings |
+| `NEXT_PUBLIC_MESSENGER_URL` | Messenger contact link shown with product contact options |
 | `VENDOR_PRODUCTS_REQUIRE_APPROVAL` | Set to `false` to publish vendor product edits immediately; defaults to approval required |
 
 Configure Atlas network access for the app host and use a database user with only the permissions the app needs. The connection uses the current `cluster0.gk9hloq.mongodb.net` shard hosts directly to avoid SRV DNS lookups; if you replace the Atlas cluster, update its shard hosts and replica-set name in `src/lib/db.ts`. The seed command uses values from `.env.local` and creates the initial admin only when the email is not already present; it does not overwrite existing credentials.
@@ -44,9 +46,20 @@ All category, banner, product, and vendor-document uploads use signed Cloudinary
 
 When `TRANSLATE_API_URL` is set, the app sends English text to a LibreTranslate-compatible endpoint with `{ "q": "...", "source": "en", "target": "bn", "format": "text" }`. The endpoint must return a `translatedText` string. If it is unset, unavailable, times out, or returns an unusable response, the English text is saved as the Bangla fallback. Admins can update the stored English and Bangla fields independently.
 
+### Delivery assignment and live tracking
+
+Admins with booking-management permission can assign eligible shipped orders to active delivery staff from Customer Orders. Delivery staff use their normal account credentials; signing in redirects them to `/delivery`, where they can review assigned orders, start delivery, and complete or report a failed attempt. Completing delivery updates the order status through the existing order workflow.
+
+The order address's coordinates use the customer's optional one-time location when provided; otherwise the server attempts a key-free lookup with OpenStreetMap's public Nominatim service. This sends the entered delivery address to that service. If lookup fails or finds no result, checkout still succeeds and the map marks the order as missing coordinates. The map uses OpenStreetMap tiles and displays required attribution.
+
+After delivery staff sign in, the browser asks for location permission; if granted, it sends the latest location about every 10 seconds while the dashboard is open. Sharing stops when staff stop it, navigate away, or sign out. Admins with booking-management permission can view recent staff positions and assigned order destinations in Customer Orders. Location access requires HTTPS in production; inactive positions stop appearing after 45 seconds without an update.
+
 ## Features
 
 - Responsive landing page, product search/listing, category pages and product detail
+- Admin-managed homepage promotions and product contact settings
+- Product WhatsApp and Messenger links with prefilled product details and a WhatsApp Web fallback
+- Production-only canonical metadata, robots rules and a database-backed product/category sitemap
 - Local-storage cart with authenticated customer cart synchronization
 - COD checkout, stock validation/reservation, customer order history, and status flow
 - Customer signup/login and role-specific admin/vendor dashboards

@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { User } from "@/lib/models";
 import { apiError, clientKey, rateLimit, readJson } from "@/lib/http";

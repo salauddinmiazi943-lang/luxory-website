@@ -31,6 +31,7 @@ type SavedCustomerAddress = {
 type UserRecord = {
   name: string; email: string; passwordHash: string; employeeId?: string; phone?: string; address?: string; shopName?: string;
   role: AppRole; permissions: string[]; status: "active" | "inactive" | "suspended" | "pending" | "rejected"; cart?: CartEntry[];
+  liveLocation?: { latitude: number; longitude: number; updatedAt: Date };
   vendorProductPermissions?: {
     productAddEnabled: boolean;
     allowedCategoryIds: Types.ObjectId[];
@@ -44,6 +45,34 @@ type UserRecord = {
   passwordResetOtpHash?: string | null;
   passwordResetOtpExpiresAt?: Date | null;
   passwordResetOtpAttempts?: number | null;
+};
+type HomepageContentRecord = {
+  promotions: {
+    eyebrow: { en: string; bn: string };
+    title: { en: string; bn: string };
+    description: { en: string; bn: string };
+    link: string;
+    active: boolean;
+  }[];
+  campaign: {
+    enabled: boolean;
+    eyebrow: { en: string; bn: string };
+    title: { en: string; bn: string };
+    description: { en: string; bn: string };
+    buttonText: { en: string; bn: string };
+    link: string;
+    startDate?: Date;
+    endDate?: Date;
+  };
+  updatedBy: string;
+};
+type ProductContactSettingsRecord = {
+  enabled: boolean;
+  whatsappNumber: string;
+  businessEmail: string;
+  mobileNumber: string;
+  mobileNumbers: string[];
+  updatedBy: string;
 };
 type OrderLine = {
   productId: Types.ObjectId; vendorId?: Types.ObjectId; variantId?: Types.ObjectId; variantLabel?: string;
@@ -65,6 +94,7 @@ type OrderRecord = {
     division?: string; district?: string; upazila?: string; area?: string;
     divisionId?: string; divisionBn?: string; districtId?: string; districtBn?: string;
     upazilaId?: string; upazilaBn?: string; unionId?: string; union?: string; unionBn?: string;
+    location?: { latitude: number; longitude: number };
   };
   items: OrderLine[]; subtotal?: number; deliveryCharge?: number; coinDiscount?: number; coinsRedeemed?: number; voucherDiscount?: number; voucherCode?: string;   total: number; paymentMethod: "COD" | "BKASH" | "NAGAD" | "ROCKET" | "BANK";
   payment?: {
@@ -82,6 +112,11 @@ type OrderRecord = {
   deliveryAudit: DeliveryAuditEntry[];
   delivery: {
     verificationStatus: "not_required" | "pending" | "verified" | "flagged";
+    progress?: "assigned" | "picked_up" | "out_for_delivery" | "delivered" | "failed";
+    cod?: {
+      due: number; collected: number; settled: number; discrepancy: number;
+      collectedAt?: Date; collectedBy?: string; settledAt?: Date; settledBy?: string;
+    };
     accessKeyHash?: string;
     assignment?: DeliveryAssignment;
     assignmentHistory: DeliveryAssignmentHistory[];
@@ -150,8 +185,21 @@ const handoverSchema = new Schema({
   settledBy: { type: String, maxlength: 64 },
 });
 
+const orderCodSchema = new Schema({
+  due: { type: Number, required: true, min: 0 },
+  collected: { type: Number, required: true, min: 0, default: 0 },
+  settled: { type: Number, required: true, min: 0, default: 0 },
+  discrepancy: { type: Number, required: true, min: 0, default: 0 },
+  collectedAt: Date,
+  collectedBy: { type: String, maxlength: 64 },
+  settledAt: Date,
+  settledBy: { type: String, maxlength: 64 },
+}, { _id: false });
+
 const deliverySchema = new Schema({
   verificationStatus: { type: String, enum: ["not_required", "pending", "verified", "flagged"], default: "not_required" },
+  progress: { type: String, enum: ["assigned", "picked_up", "out_for_delivery", "delivered", "failed"] },
+  cod: { type: orderCodSchema, default: undefined },
   accessKeyHash: { type: String, select: false },
   assignment: {
     assignedTo: { type: String, maxlength: 64 },
@@ -219,6 +267,11 @@ const userSchema = new Schema<UserRecord>({
   passwordHash: { type: String, required: true, select: false },
   phone: { type: String, trim: true, maxlength: 30 },
   address: { type: String, trim: true, maxlength: 1000 },
+  liveLocation: {
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
+    updatedAt: { type: Date },
+  },
   employeeId: {
     type: String, trim: true, uppercase: true, maxlength: 32,
     required: function () { return this.role === "delivery_staff"; },
@@ -336,6 +389,37 @@ const bannerSchema = new Schema({
   endDate: { type: Date },
 }, { timestamps: true });
 
+const homepageLocalizedText = {
+  en: { type: String, trim: true, maxlength: 500, default: "" },
+  bn: { type: String, trim: true, maxlength: 500, default: "" },
+};
+
+const homepagePromotionSchema = new Schema({
+  eyebrow: homepageLocalizedText,
+  title: homepageLocalizedText,
+  description: homepageLocalizedText,
+  link: { type: String, trim: true, maxlength: 500, default: "" },
+  active: { type: Boolean, default: true },
+}, { _id: false });
+
+const homepageCampaignSchema = new Schema({
+  enabled: { type: Boolean, default: false },
+  eyebrow: homepageLocalizedText,
+  title: homepageLocalizedText,
+  description: homepageLocalizedText,
+  buttonText: homepageLocalizedText,
+  link: { type: String, trim: true, maxlength: 500, default: "/products" },
+  startDate: { type: Date },
+  endDate: { type: Date },
+}, { _id: false });
+
+const homepageContentSchema = new Schema({
+  _id: { type: String, default: "homepage" },
+  promotions: { type: [homepagePromotionSchema], default: [] },
+  campaign: { type: homepageCampaignSchema, default: () => ({}) },
+  updatedBy: { type: String, trim: true, maxlength: 64, default: "" },
+}, { timestamps: true });
+
 const productVariantSchema = new Schema({
   label: { type: String, required: true, trim: true, maxlength: 60 },
   colorHex: { type: String, trim: true, uppercase: true, match: /^#[0-9A-F]{6}$/ },
@@ -437,6 +521,13 @@ const orderSchema = new Schema<OrderRecord>({
     union: { type: String, trim: true, maxlength: 120 },
     unionId: { type: String, trim: true, maxlength: 12 },
     unionBn: { type: String, trim: true, maxlength: 120 },
+    location: {
+      type: new Schema({
+        latitude: { type: Number, min: -90, max: 90, required: true },
+        longitude: { type: Number, min: -180, max: 180, required: true },
+      }, { _id: false }),
+      default: undefined,
+    },
     area: { type: String, trim: true, maxlength: 120 },
     notes: { type: String, trim: true, maxlength: 2000, default: "" },
     email: { type: String, lowercase: true, trim: true, maxlength: 254 },
@@ -529,11 +620,29 @@ export const Category = models.Category || model("Category", categorySchema);
 export const Colour = models.Colour || model("Colour", colourSchema);
 export const AuditLog = models.AuditLog || model("AuditLog", auditLogSchema);
 export const Banner = models.Banner || model("Banner", bannerSchema);
+export const HomepageContent: Model<HomepageContentRecord> = (models.HomepageContent as Model<HomepageContentRecord> | undefined)
+  || model<HomepageContentRecord>("HomepageContent", homepageContentSchema);
+const productContactSettingsSchema = new Schema({
+  _id: { type: String, default: "product-contact" },
+  enabled: { type: Boolean, default: true },
+  whatsappNumber: { type: String, trim: true, maxlength: 20, default: "" },
+  businessEmail: { type: String, trim: true, lowercase: true, maxlength: 254, default: "luxoraglobaltrade@gmail.com" },
+  mobileNumber: { type: String, trim: true, maxlength: 20, default: "" },
+  mobileNumbers: { type: [{ type: String, trim: true, maxlength: 20 }], default: [] },
+  updatedBy: { type: String, trim: true, maxlength: 64, default: "" },
+}, { timestamps: true });
+export const ProductContactSettings: Model<ProductContactSettingsRecord> = (models.ProductContactSettings as Model<ProductContactSettingsRecord> | undefined)
+  || model<ProductContactSettingsRecord>("ProductContactSettings", productContactSettingsSchema);
+
+const optionalOfferText = new Schema({
+  en: { type: String, trim: true, maxlength: 500, default: "" },
+  bn: { type: String, trim: true, maxlength: 500, default: "" },
+}, { _id: false });
 
 const offerSchema = new Schema({
-  title: { type: localized, required: true },
-  subtitle: { type: localized, required: true },
-  image: { type: String, required: true },
+  title: { type: optionalOfferText, default: () => ({}) },
+  subtitle: { type: optionalOfferText, default: () => ({}) },
+  image: { type: String, trim: true, default: "" },
   link: { type: String, default: "/products" },
   active: { type: Boolean, default: true, index: true },
   order: { type: Number, default: 0 },

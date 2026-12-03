@@ -1,0 +1,50 @@
+import { connectDb } from "@/lib/db";
+import { Order, User } from "@/lib/models";
+import { requirePermission } from "@/lib/auth";
+import { apiError } from "@/lib/http";
+
+export async function GET() {
+  const access = await requirePermission("manage_bookings");
+  if ("error" in access) return access.error;
+  try {
+    await connectDb();
+    const cutoff = new Date(Date.now() - 45_000);
+    await User.updateMany(
+      { role: "delivery_staff", "liveLocation.updatedAt": { $lt: cutoff } },
+      { $unset: { liveLocation: 1 } },
+    );
+    const [staff, orders] = await Promise.all([
+      User.find({ role: "delivery_staff", status: "active", "liveLocation.updatedAt": { $gte: cutoff } })
+        .select("name employeeId liveLocation")
+        .lean(),
+      Order.find({
+        status: { $in: ["shipped", "failed"] },
+        "delivery.assignment.assignedTo": { $exists: true },
+      })
+        .select("_id status customerInfo.name customerInfo.address customerInfo.location delivery.assignment delivery.progress")
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+    const items = orders.map((order) => ({
+      id: String(order._id),
+      status: order.status,
+      name: order.customerInfo.name,
+      address: order.customerInfo.address,
+      location: order.customerInfo.location,
+      assignedTo: order.delivery.assignment?.assignedTo,
+      progress: order.delivery.progress ?? "assigned",
+    }));
+    return Response.json({
+      staff: staff.map((member) => ({
+        id: String(member._id),
+        name: member.name,
+        employeeId: member.employeeId ?? "",
+        location: member.liveLocation,
+      })),
+      orders: items,
+      ordersWithoutLocation: items.filter((order) => !order.location).length,
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return apiError(error);
+  }
+}

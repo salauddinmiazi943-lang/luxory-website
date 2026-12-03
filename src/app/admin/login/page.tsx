@@ -116,7 +116,7 @@ function AdminLoginForm() {
       <div style={{ maxWidth: 500, margin: "20px auto 40px" }}>
         <div style={{ textAlign: "center", marginBottom: 24 }}>
           <Link href="/" onClick={(e) => { e.preventDefault(); navigateHome(); }} className="brand" aria-label="Luxora Global Trade" style={{ justifyContent: "center", display: "inline-flex" }}>
-            <Image src="/images/luxora-logo-removebg-preview.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="240px" style={{ height: 64, width: "auto", maxWidth: 240 }} priority />
+            <Image src="/luxora-logo.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="240px" style={{ height: 64, width: "auto", maxWidth: 240 }} priority />
           </Link>
           <h1 className="page-title" style={{ marginTop: 16, fontSize: 24, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
             <ShieldCheck size={26} color="var(--primary, #f85606)" /> Super Admin Login

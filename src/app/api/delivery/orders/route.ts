@@ -16,6 +16,16 @@ export async function GET() {
     const items = orders.map((order) => ({
       _id: String(order._id),
       status: order.status,
+      progress: order.delivery?.progress ?? (
+        order.status === "delivered" || order.status === "failed"
+          ? order.status
+          : order.delivery?.assignment ? "assigned" : undefined
+      ),
+      cod: order.delivery?.cod ?? (
+        order.paymentMethod === "COD" && order.delivery?.assignment
+          ? { due: order.total, collected: 0, settled: 0, discrepancy: 0 }
+          : undefined
+      ),
       total: order.total,
       paymentMethod: order.paymentMethod,
       customerInfo: {
@@ -27,6 +37,7 @@ export async function GET() {
         upazila: order.customerInfo.upazila,
         union: order.customerInfo.union,
         area: order.customerInfo.area,
+        location: order.customerInfo.location,
       },
       items: order.items.map((item) => ({
         title: item.title,

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Home } from "lucide-react";
+import { ChevronDown, Home } from "lucide-react";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 import { productUnits, quantityStep, unitLabel, type ProductUnit } from "@/lib/product-units";
 import { categoryProductPreset } from "@/lib/category-product-options";
@@ -12,6 +12,17 @@ import { ProductEditor } from "@/components/product-editor";
 import { DeliveryStaffManager } from "@/components/delivery-staff-manager";
 import { AdminTradeRequests } from "@/components/admin-trade-requests";
 import { VendorPermissionsManager } from "@/components/vendor-permissions-manager";
+import { AdminHomepageContent } from "@/components/admin-homepage-content";
+import { AdminWhatsAppSettings } from "@/components/admin-whatsapp-settings";
+import { AdminDeliveryTracking } from "@/components/admin-delivery-tracking";
+import { isVideoMediaUrl } from "@/lib/media";
+import { ImageUploadSettings } from "@/components/image-upload-settings";
+import {
+  DEFAULT_IMAGE_OPTIMIZATION_SETTINGS,
+  formatFileSize,
+  optimizeImage,
+  type ImageOptimizationSettings,
+} from "@/lib/image-optimization";
 
 type UserInfo = { id: string; name: string; email: string; role: string; permissions: string[] };
 type Item = Record<string, unknown> & {
@@ -20,16 +31,17 @@ type Item = Record<string, unknown> & {
   slug?: string; price?: number; discountPrice?: number; stock?: number; featured?: boolean; active?: boolean;
   image?: string; link?: string; order?: number; vendor?: string | { _id: string; name?: string; shopName?: string };
   category?: string | { _id: string; name?: { en?: string; bn?: string } }; images?: string[]; total?: number;
-  approved?: boolean; customerInfo?: { name?: string; phone?: string; address?: string; notes?: string; division?: string; district?: string; upazila?: string; union?: string; area?: string };
+  approved?: boolean; customerInfo?: { name?: string; phone?: string; address?: string; notes?: string; division?: string; district?: string; upazila?: string; union?: string; area?: string; location?: { latitude: number; longitude: number } };
   createdByName?: string; createdByRole?: string; deletedByName?: string; deletedByRole?: string; deletedAt?: string; deletedActive?: boolean;
   customerName?: string; message?: string; rating?: number; adminReply?: string; createdAt?: string; repliedAt?: string;
   product?: string | { _id?: string; slug?: string; title?: { en?: string; bn?: string } };
   unit?: string; variants?: { _id?: string; label: string; colorHex?: string; price: number; stock: number }[];
   items?: { _id?: string; productId?: string; variantId?: string; vendorId?: string; title: string; variantLabel?: string; unit?: string; unitPrice?: number; quantity: number; status: string }[];
   delivery?: {
-    verificationStatus?: string; deliveredAt?: string; deliveredBy?: string; notes?: string;
+    verificationStatus?: string; progress?: string; deliveredAt?: string; deliveredBy?: string; notes?: string;
     failedAt?: string; failedBy?: string; failedReason?: string;
     assignment?: { assignedTo: string; assignedBy: string; assignedAt: string };
+    cod?: { due: number; collected: number; settled: number; discrepancy: number; collectedAt?: string; settledAt?: string };
     reports?: { _id: string; reason: string; details?: string; status: string }[];
     returns?: { _id: string; title: string; expectedQuantity: number; countedQuantity: number; status: string; condition?: string; receivedBy: string }[];
     handovers?: {
@@ -71,6 +83,11 @@ const permissionOptions = [
   ["manage_delivery_staff", "Delivery staff"], ["manage_vendors", "Vendor applications"], ["view_messages", "Contact messages"],
 ];
 const statuses = ["pending", "confirmed", "shipped", "cancelled"];
+const SETTINGS_MENU_ITEMS = [
+  "bKash payments", "Shipping & Payment", "Stock movements", "Password",
+  "Admin users", "Homepage Content", "WhatsApp Settings", "Products", "Product Recycle Bin", "Messages",
+  "Offers", "Delivery staff",
+];
 
 async function fetchDashboard(url: string) {
   try {
@@ -121,6 +138,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [tab, setTab] = useState("Overview");
   const [workspaceSearch, setWorkspaceSearch] = useState("");
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
@@ -133,6 +151,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [imageUploadInfo, setImageUploadInfo] = useState("");
+  const [imageOptimizationSettings, setImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_IMAGE_OPTIMIZATION_SETTINGS);
   const [busy, setBusy] = useState(false);
   const [image, setImage] = useState("");
   const [images, setImages] = useState<string[]>([]);
@@ -166,7 +186,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     if (!user) return [];
     if (user.role === "vendor") return ["Overview", "My products", "My bookings", "Password", "Profile"];
     const choices: [string, string][] = [
-      ["Categories", "manage_categories"], ["Banners", "manage_banners"], ["Products", "manage_products"], ["Product Recycle Bin", "manage_products"], ["Product reviews", "manage_products"],
+      ["Categories", "manage_categories"], ["Banners", "manage_banners"], ["Homepage Content", "manage_banners"], ["WhatsApp Settings", "manage_products"], ["Products", "manage_products"], ["Product Recycle Bin", "manage_products"], ["Product reviews", "manage_products"],
       ["Featured products", "manage_featured"], ["Offers", "manage_offers"], ["Announcements", "manage_announcements"], ["Stock movements", "manage_products"],
       ["Shipping & Payment", "manage_bookings"], ["bKash payments", "manage_bookings"],
       ["Customer Orders", "view_bookings"], ["Reseller Orders", "manage_vendors"], ["Wholesaler Orders", "manage_vendors"],
@@ -179,6 +199,11 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     const query = workspaceSearch.trim().toLocaleLowerCase();
     return query ? menu.filter((item) => item.toLocaleLowerCase().includes(query)) : menu;
   }, [menu, workspaceSearch]);
+  const groupedSettingsMenu = kind === "admin"
+    ? SETTINGS_MENU_ITEMS.filter((item) => filteredMenu.includes(item))
+    : [];
+  const workspaceMenu = filteredMenu.filter((item) => kind !== "admin" || !SETTINGS_MENU_ITEMS.includes(item));
+  const settingsOpen = settingsExpanded || Boolean(workspaceSearch.trim() && groupedSettingsMenu.length);
 
   const load = useCallback(async (target: string) => {
     setError(""); setNotice("");
@@ -203,6 +228,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       if (target === "Profile") { setItems([]); return; }
       if (target === "Password") { setItems([]); return; }
       if (target === "Approved Vendors") { setItems([]); return; }
+      if (target === "Homepage Content") { setItems([]); return; }
+      if (target === "WhatsApp Settings") { setItems([]); return; }
       if (target === "Categories") {
         const response = await fetchDashboard("/api/categories?all=true");
         const data = await readJson(response, "categories");
@@ -349,7 +376,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           ...(attributeDefinitions ? { attributeDefinitions } : {}),
         };
       } else if (tab === "Banners") {
-        if (!image) throw new Error("Upload a banner image before adding the banner.");
+        if (!image) throw new Error("Upload a banner image or video before adding the banner.");
         endpoint = "/api/banners";
         const buttonText = text("buttonText");
         const bgColor = String(form.get("bgColor") ?? "").trim();
@@ -437,7 +464,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         } else if (savedItem.active === false) {
           setNotice("Banner saved, but it is inactive so it will not appear on the homepage hero section. Activate it to display it.");
         } else if (typeof savedItem.image !== "string" || !/^https?:\/\//.test(savedItem.image)) {
-          setNotice("Banner saved, but its image URL is missing or invalid so it cannot be displayed on the homepage.");
+          setNotice("Banner saved, but its media URL is missing or invalid so it cannot be displayed on the homepage.");
         } else {
           setNotice("Banner saved and active. It should now appear in the homepage hero section.");
         }
@@ -449,7 +476,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     } finally { setBusy(false); }
   }
 
-  async function uploadFile(event: React.ChangeEvent<HTMLInputElement>, multiple = false) {
+  async function uploadFile(event: React.ChangeEvent<HTMLInputElement>, multiple = false, purpose?: "banner-media") {
     const input = event.target;
     const files = Array.from(input.files ?? []);
     if (multiple && images.length + files.length > 12) {
@@ -457,22 +484,48 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       input.value = "";
       return;
     }
-    if (files.some((file) => file.size > 10 * 1024 * 1024)) {
-      setError("Each image must be smaller than 10 MB.");
+    const supportedBannerTypes = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
+    if (purpose === "banner-media" && files.some((file) => !supportedBannerTypes.includes(file.type))) {
+      setError("Choose a JPG, PNG, WebP, MP4, or WebM file.");
       input.value = "";
       return;
     }
-    setBusy(true); setError("");
+    const oversizedFile = files.find((file) => file.size > (purpose === "banner-media" && file.type.startsWith("video/") ? 50 : 10) * 1024 * 1024);
+    if (oversizedFile) {
+      setError(oversizedFile.type.startsWith("video/") ? "Banner videos must be smaller than 50 MB." : "Each image must be smaller than 10 MB.");
+      input.value = "";
+      return;
+    }
+    setBusy(true); setError(""); setImageUploadInfo("");
     try {
-      const results = await Promise.allSettled(files.map((file) => uploadToCloudinary(file)));
+      const uploadFiles: File[] = [];
+      const sizeSummaries: string[] = [];
+      for (const file of files) {
+        if (!file.type.startsWith("image/")) {
+          uploadFiles.push(file);
+          continue;
+        }
+        try {
+          const result = await optimizeImage(file, imageOptimizationSettings);
+          uploadFiles.push(result.file);
+          sizeSummaries.push(`${file.name}: ${formatFileSize(file.size)} → ${formatFileSize(result.file.size)}. ${result.message}`);
+        } catch (reason) {
+          uploadFiles.push(file);
+          sizeSummaries.push(`${file.name}: optimization failed; the original (${formatFileSize(file.size)}) will be uploaded. ${reason instanceof Error ? reason.message : "Image optimization failed."}`);
+        }
+      }
+      setImageUploadInfo(sizeSummaries.join(" "));
+      const results = await Promise.allSettled(uploadFiles.map((file) => uploadToCloudinary(file, purpose)));
       const urls = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       if (multiple) setImages((current) => [...current, ...urls]);
       else if (urls[0]) setImage(urls[0]);
       const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
       if (failure) {
-        setError(failure.reason instanceof Error ? failure.reason.message : `${urls.length} image(s) uploaded, but another image failed.`);
+        setError(failure.reason instanceof Error ? failure.reason.message : purpose
+          ? `${urls.length} media file(s) uploaded, but another file failed.`
+          : `${urls.length} image(s) uploaded, but another image failed.`);
       }
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Image upload failed"); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : purpose ? "Media upload failed" : "Image upload failed"); }
     finally { setBusy(false); input.value = ""; }
   }
 
@@ -580,6 +633,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           event.preventDefault();
           if (filteredMenu.length) {
             setTab(filteredMenu[0]);
+            if (kind === "admin" && SETTINGS_MENU_ITEMS.includes(filteredMenu[0])) setSettingsExpanded(true);
             setWorkspaceSearch("");
           }
         }}>
@@ -591,7 +645,22 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
             onChange={(event) => setWorkspaceSearch(event.target.value)}
           />
         </form>
-        {filteredMenu.map((item) => <button type="button" key={item} className={tab === item ? "selected" : ""} onClick={() => { setTab(item); setWorkspaceSearch(""); }}>{item}</button>)}
+        {workspaceMenu.map((item) => <button type="button" key={item} className={tab === item ? "selected" : ""} onClick={() => { setTab(item); setWorkspaceSearch(""); }}>{item}</button>)}
+        {kind === "admin" && groupedSettingsMenu.length > 0 && <>
+          <button
+            type="button"
+            className={`dashboard-nav-settings-toggle${groupedSettingsMenu.includes(tab) ? " selected" : ""}`}
+            aria-expanded={settingsOpen}
+            aria-controls="dashboard-settings-menu"
+            onClick={() => setSettingsExpanded((expanded) => !expanded)}
+          >
+            <span>Settings</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          <div className="dashboard-nav-submenu" id="dashboard-settings-menu" hidden={!settingsOpen}>
+            {groupedSettingsMenu.map((item) => <button type="button" key={item} className={tab === item ? "selected" : ""} onClick={() => { setTab(item); setSettingsExpanded(true); setWorkspaceSearch(""); }}>{item}</button>)}
+          </div>
+        </>}
         {filteredMenu.length === 0 && <p className="dashboard-nav-empty">No matching pages</p>}
         <button type="button" className="dashboard-signout" onClick={async () => { const response = await fetch("/api/auth/logout", { method: "POST" }); if (!response.ok) { setError("Could not sign out. Please try again."); return; } window.dispatchEvent(new Event("eshop:auth-changed")); router.replace("/account"); }}>Sign out</button>
       </aside>
@@ -601,6 +670,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         {loading ? <p className="subtle">Loading…</p> : tab === "Overview" ? <div className="stat-grid">{Object.entries(counts).map(([key, value]) => <div className="stat-card" key={key}><span>{key.replace(/[A-Z]/g, (letter) => ` ${letter}`).replace(/^./, (letter) => letter.toUpperCase())}</span><strong>{value}</strong></div>)}</div>
           : tab === "Profile" ? user?.role === "vendor" ? <VendorProfile /> : <div><p><strong>{user?.name}</strong></p><p>{user?.email}</p><p className="subtle">Role: {user?.role}</p></div>
           : tab === "Password" ? <ChangePasswordPanel />
+          : tab === "Homepage Content" ? <AdminHomepageContent />
+          : tab === "WhatsApp Settings" ? <AdminWhatsAppSettings />
           : tab === "Approved Vendors" && user.role === "super_admin" ? <VendorPermissionsManager />
           : tab === "Coin & Reward Settings" ? <CoinRewardSettingsPanel />
           : tab === "Rewards & Vouchers Monitor" ? <RewardsVouchersMonitor />
@@ -630,7 +701,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                 <div className="field"><label>Default product options</label><select name="variantTemplate" defaultValue=""><option value="">Detect from category name</option>{VARIANT_TEMPLATE_KEYS.filter((key) => key !== "standard_default").map((key) => <option key={key} value={key}>{variantTemplateForKey(key).label}</option>)}</select><small className="subtle">These suggested options appear when this category is selected for a new product.</small></div>
                 <div className="field"><label>Order / Priority</label><input name="order" type="number" defaultValue={0} /></div>
                 <div className="field wide"><label>Dynamic attribute definitions (JSON)</label><textarea name="attributeDefinitions" rows={8} placeholder="Enter a JSON array of attribute definitions" /><small className="subtle">Types: text, number, select, multiselect, boolean, colour. Select/colour options use an options array.</small></div>
-                <div className="field wide"><label>Category image / icon</label><input type="file" accept="image/*" onChange={(event) => uploadFile(event)} />{image && <small className="subtle">Image uploaded</small>}</div>
+                <div className="field wide"><label>Category image / icon</label><ImageUploadSettings idPrefix="dashboard-category-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/*" onChange={(event) => uploadFile(event)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{image && <small className="subtle">Image uploaded</small>}</div>
                 <label className="admin-check"><input type="checkbox" name="isFeatured" /> Show in homepage category strip (Featured)</label>
                 <label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label>
               </span>}
@@ -641,7 +712,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                 <div className="field"><label>Background color (optional)</label><input name="bgColor" defaultValue="" maxLength={120} placeholder="#020617, CSS color, or gradient" /></div><div className="field"><label>Destination link (optional)</label><input name="link" defaultValue="" placeholder="e.g. /products or https://example.com" maxLength={500} /></div>
                 <div className="field"><label>Sort order</label><input name="order" type="number" defaultValue={0} /></div><div className="field"><label>Start date (optional)</label><input name="startDate" type="datetime-local" /></div>
                 <div className="field"><label>End date (optional)</label><input name="endDate" type="datetime-local" /></div><div className="field"></div>
-                <div className="field wide"><label>Banner image</label><input type="file" accept="image/*" onChange={(event) => uploadFile(event)} />{image && <><small className="subtle">Image uploaded</small><div className="product-image-previews"><div className="product-image-preview"><Image src={image} alt="Uploaded banner preview" width={448} height={176} unoptimized /><button type="button" onClick={() => setImage("")}>Remove image</button></div></div></>}</div>
+                <div className="field wide"><label>Banner image or video</label><small className="subtle">JPG, PNG, WebP (up to 10 MB) or MP4, WebM (up to 50 MB).</small><ImageUploadSettings idPrefix="dashboard-banner-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" onChange={(event) => uploadFile(event, false, "banner-media")} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{image && <><small className="subtle">Media uploaded</small><div className="product-image-previews"><div className="product-image-preview">{isVideoMediaUrl(image) ? <video src={image} aria-label="Uploaded banner video preview" controls muted playsInline preload="metadata" width={448} height={176} /> : <Image src={image} alt="Uploaded banner preview" width={448} height={176} unoptimized />}<button type="button" onClick={() => setImage("")}>Remove media</button></div></div></>}</div>
                 <label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label>
                 <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button type="button" className="button-secondary" onClick={(event) => {
@@ -651,19 +722,23 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                     const titleEn = String(formData.get("titleEn") ?? "").trim();
                     const subtitleEn = String(formData.get("subtitleEn") ?? "").trim();
                     if (!titleEn || !subtitleEn) { setError("Enter title and subtitle before preview."); return; }
-                    if (!image) { setError("Upload a banner image before preview."); return; }
+                    if (!image) { setError("Upload a banner image or video before preview."); return; }
                     const previewWindow = window.open("", "_blank", "noopener,noreferrer,width=1100,height=700");
                     if (!previewWindow) { setError("Allow pop-ups to view the banner preview."); return; }
                     const buttonTextEn = String(formData.get("buttonTextEn") ?? "").trim() || "Shop Now";
                     const bgColor = String(formData.get("bgColor") ?? "").trim() || "#020617";
                     const link = String(formData.get("link") ?? "").trim();
-                    const safeTitle = titleEn.replace(/</g, "&lt;");
-                    const safeSubtitle = subtitleEn.replace(/</g, "&lt;");
-                    const safeButton = buttonTextEn.replace(/</g, "&lt;");
+                    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[character] ?? character);
+                    const safeTitle = escapeHtml(titleEn);
+                    const safeSubtitle = escapeHtml(subtitleEn);
+                    const safeButton = escapeHtml(buttonTextEn);
                     const safeImage = image.replace(/"/g, "&quot;");
                     const safeLink = link.replace(/</g, "&lt;");
                     const safeBg = bgColor.replace(/["<>]/g, "");
-                    previewWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Banner Preview</title><style>body{margin:0;font-family:system-ui,sans-serif;background:${safeBg}}.wrap{position:relative;max-width:1200px;margin:0 auto}img{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;background:${safeBg}}.overlay{position:absolute;inset:0;display:flex;align-items:flex-end;padding:28px;background:linear-gradient(90deg,rgba(2,6,23,.72),rgba(2,6,23,0) 70%);color:#fff}h2{margin:0;font-size:34px}p{margin:8px 0 0;max-width:520px}.btn{display:inline-block;margin-top:14px;padding:12px 18px;border-radius:4px;background:#c5a059;color:#fff;font-weight:700;text-decoration:none}.meta{padding:12px 16px;color:#d7e3ea;font-size:13px;background:#071b2b}</style></head><body><div class="wrap"><img src="${safeImage}" alt="${safeTitle}"/><div class="overlay"><div><h2>${safeTitle}</h2><p>${safeSubtitle}</p>${link ? `<a class="btn" href="#">${safeButton}</a>` : `<span class="btn">${safeButton}</span>`}</div></div></div><div class="meta">Preview only (not published). Background: ${safeBg} · Destination: ${safeLink || "none / non-clickable"}</div></body></html>`);
+                    const previewMedia = isVideoMediaUrl(image)
+                      ? `<video src="${safeImage}" aria-label="${safeTitle}" controls muted playsinline preload="metadata"></video>`
+                      : `<img src="${safeImage}" alt="${safeTitle}"/>`;
+                    previewWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Banner Preview</title><style>body{margin:0;font-family:system-ui,sans-serif;background:${safeBg}}.wrap{position:relative;max-width:1200px;margin:0 auto}img,video{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;background:${safeBg}}.overlay{position:absolute;inset:0;display:flex;align-items:flex-end;padding:28px;background:linear-gradient(90deg,rgba(2,6,23,.72),rgba(2,6,23,0) 70%);color:#fff}h2{margin:0;font-size:34px}p{margin:8px 0 0;max-width:520px}.btn{display:inline-block;margin-top:14px;padding:12px 18px;border-radius:4px;background:#c5a059;color:#fff;font-weight:700;text-decoration:none}.meta{padding:12px 16px;color:#d7e3ea;font-size:13px;background:#071b2b}</style></head><body><div class="wrap">${previewMedia}<div class="overlay"><div><h2>${safeTitle}</h2><p>${safeSubtitle}</p>${link ? `<a class="btn" href="#">${safeButton}</a>` : `<span class="btn">${safeButton}</span>`}</div></div></div><div class="meta">Preview only (not published). Background: ${safeBg} · Destination: ${safeLink || "none / non-clickable"}</div></body></html>`);
                     previewWindow.document.close();
                   }}>Preview before publish</button>
                 </div>
@@ -715,7 +790,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                   </div>)}
                 </div>}
                 {user?.role !== "vendor" && <div className="field"><label>Vendor (optional)</label><select name="vendor" defaultValue=""><option value="">Store product</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.email}</option>)}</select></div>}
-                <div className="field wide"><label>Product images (up to 12)</label><input type="file" accept="image/*" multiple onChange={(event) => uploadFile(event, true)} />{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
+                <div className="field wide"><label>Product images (up to 12)</label><ImageUploadSettings idPrefix="dashboard-product-images" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/*" multiple onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
                 {user?.role !== "vendor" && <><label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label><label className="admin-check"><input type="checkbox" name="featured" /> Featured</label></>}
               </>}
               {tab === "Admin users" && <>
@@ -1036,21 +1111,23 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
     {isSimpleTab && showAddForm && (
       <section className="card" style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>
-          {tab === "Offers" ? "নতুন অফার যোগ করুন" : "নতুন ঘোষণা যোগ করুন"}
+          {tab === "Offers" ? "নতুন অফার যোগ করুন / Add New Offer" : "নতুন ঘোষণা যোগ করুন / Add New Announcement"}
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8" style={{ padding: 16 }}>
+        <div className="simple-content-form">
           <div>
-            <label className="form-label">শিরোনাম (ইংরেজি)</label>
+            <label className="form-label" htmlFor="offer-title-en">শিরোনাম (ইংরেজি) / Title (English)</label>
             <input
+              id="offer-title-en"
               className="form-input"
               value={newOffer.title.en}
               onChange={(e) => setNewOffer({ ...newOffer, title: { ...newOffer.title, en: e.target.value } })}
-              placeholder="যেমন: আজকের অফার"
+              placeholder="e.g. Today's Offer"
             />
           </div>
           <div>
-            <label className="form-label">শিরোনাম (বাংলা)</label>
+            <label className="form-label" htmlFor="offer-title-bn">শিরোনাম (বাংলা) / Title (Bangla)</label>
             <input
+              id="offer-title-bn"
               className="form-input"
               value={newOffer.title.bn}
               onChange={(e) => setNewOffer({ ...newOffer, title: { ...newOffer.title, bn: e.target.value } })}
@@ -1060,17 +1137,19 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
           {tab === "Offers" && (
             <>
               <div>
-                <label className="form-label">উপশিরোনাম (ইংরেজি)</label>
+                <label className="form-label" htmlFor="offer-subtitle-en">উপশিরোনাম (ইংরেজি) / Subtitle (English)</label>
                 <input
+                  id="offer-subtitle-en"
                   className="form-input"
                   value={newOffer.subtitle.en}
                   onChange={(e) => setNewOffer({ ...newOffer, subtitle: { ...newOffer.subtitle, en: e.target.value } })}
-                  placeholder="যেমন: ৫০% ছাড়, আজকের বিশেষ দাম"
+                  placeholder="e.g. 50% off, special price today"
                 />
               </div>
               <div>
-                <label className="form-label">উপশিরোনাম (বাংলা)</label>
+                <label className="form-label" htmlFor="offer-subtitle-bn">উপশিরোনাম (বাংলা) / Subtitle (Bangla)</label>
                 <input
+                  id="offer-subtitle-bn"
                   className="form-input"
                   value={newOffer.subtitle.bn}
                   onChange={(e) => setNewOffer({ ...newOffer, subtitle: { ...newOffer.subtitle, bn: e.target.value } })}
@@ -1080,26 +1159,29 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
             </>
           )}
           <div>
-            <label className="form-label">লিংক</label>
+            <label className="form-label" htmlFor="offer-link">লিংক / Link</label>
             <input
+              id="offer-link"
               className="form-input"
               value={newOffer.link}
               onChange={(e) => setNewOffer({ ...newOffer, link: e.target.value })}
-              placeholder="/products"
+              placeholder="/products?discounted=true"
             />
           </div>
           <div>
-            <label className="form-label">ছবি URL (Cloudinary)</label>
+            <label className="form-label" htmlFor="offer-image">ছবির URL (Cloudinary) / Image URL (Cloudinary)</label>
             <input
+              id="offer-image"
               className="form-input"
               value={newOffer.image}
               onChange={(e) => setNewOffer({ ...newOffer, image: e.target.value })}
-              placeholder="ছবির লিংক দিন"
+              placeholder="ছবির URL দিন / Enter image URL"
             />
           </div>
           <div>
-            <label className="form-label">সর্ট অর্ডার</label>
+            <label className="form-label" htmlFor="offer-order">সাজানোর ক্রম / Sort Order</label>
             <input
+              id="offer-order"
               type="number"
               className="form-input"
               value={newOffer.order}
@@ -1107,30 +1189,35 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
             />
           </div>
           <div>
-            <label className="form-label">সক্রিয় থাকবে?</label>
+            <label className="form-label" htmlFor="offer-active">সক্রিয় থাকবে? / Active?</label>
             <select
+              id="offer-active"
               className="form-input"
               value={newOffer.active ? "true" : "false"}
               onChange={(e) => setNewOffer({ ...newOffer, active: e.target.value === "true" })}
             >
-              <option value="true">হ্যাঁ</option>
-              <option value="false">না</option>
+              <option value="true">হ্যাঁ / Yes</option>
+              <option value="false">না / No</option>
             </select>
           </div>
-          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <div className="simple-content-actions">
             <button
-              className="button"
+              type="button"
+              className="button-primary"
               onClick={async () => {
-                if (!newOffer.title.en.trim()) {
-                  setError("শিরোনাম দরকার");
+                if (tab === "Offers" && newOffer.image.trim() && !/^https:\/\/res\.cloudinary\.com\/[^/]+\//i.test(newOffer.image.trim())) {
+                  setError("একটি বৈধ Cloudinary image URL দিন / Enter a valid Cloudinary image URL");
                   return;
                 }
                 try {
-                  await fetch(endpoint, {
+                  const response = await fetch(endpoint, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(newOffer),
                   });
+                  const result = await response.json() as { item?: Item; error?: string };
+                  if (!response.ok) throw new Error(result.error || "অফার সেভ হয়নি / Could not save the offer");
+                  if (!result.item?._id) throw new Error("সেভ নিশ্চিত করা যায়নি; তালিকা রিফ্রেশ করে দেখুন / Save could not be confirmed; refresh the list");
                   setShowAddForm(false);
                   setNewOffer({
                     title: { en: "", bn: "" },
@@ -1140,28 +1227,32 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
                     active: true,
                     image: "",
                   });
-                  setNotice("যোগ করা হলো");
-                  void load(tab);
+                  await load(tab);
+                  setNotice(tab === "Offers"
+                    ? (newOffer.active ? "অফার সেভ হয়েছে এবং সক্রিয় / Offer saved and active" : "অফার সেভ হয়েছে, তবে নিষ্ক্রিয় / Offer saved but inactive")
+                    : "যোগ করা হয়েছে / Added successfully");
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : "অতিরিক্ত সমস্যা");
+                  setError(err instanceof Error ? err.message : "সমস্যা হয়েছে / Something went wrong");
                 }
               }}
             >
-                          যোগ করুন
+              যোগ করুন / Add
             </button>
-            <button className="inline-button" onClick={() => setShowAddForm(false)}>বাতিল</button>
+            <button className="inline-button" onClick={() => setShowAddForm(false)}>বাতিল / Cancel</button>
           </div>
         </div>
       </section>
     )}
     {isSimpleTab && !showAddForm && (
-      <button
-        className="button"
-        onClick={() => setShowAddForm(true)}
-        style={{ marginBottom: 12, float: "right" }}
-      >
-        + নতুন {tab === "Offers" ? "অফার" : "ঘোষণা"} যোগ করুন
-      </button>
+      <div className="simple-content-toolbar">
+        <button
+          type="button"
+          className="button-primary"
+          onClick={() => setShowAddForm(true)}
+        >
+          {tab === "Offers" ? "+ নতুন অফার যোগ করুন / Add Offer" : "+ নতুন ঘোষণা যোগ করুন / Add Announcement"}
+        </button>
+      </div>
     )}
     {editingProduct && <ProductEditor
       product={editingProduct}
@@ -1278,7 +1369,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (startDate === null) return;
         const endDate = window.prompt("End date (optional, ISO or YYYY-MM-DDTHH:mm; leave blank to clear)", String(item.endDate ?? ""));
         if (endDate === null) return;
-        const image = window.prompt("Cloudinary image URL", String(item.image ?? ""));
+        const image = window.prompt("Cloudinary image or video URL", String(item.image ?? ""));
         if (image !== null) void update(`${endpoint}/${item._id}`, "PATCH", {
           title: { en, bn },
           subtitle: { en: subtitleEn, bn: subtitleBn },
@@ -1365,7 +1456,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         staffStats.set(actor, stats);
       }
     }
-    return <><p className="delivery-review-note">Delivery pattern flags are review signals only; they do not automatically penalize staff. Items and cash are counted as received only after admin verification or physical settlement.</p>
+    return <>{can("manage_bookings") && <AdminDeliveryTracking />}<p className="delivery-review-note">Delivery pattern flags are review signals only; they do not automatically penalize staff. Items and cash are counted as received only after admin verification or physical settlement.</p>
     {can("manage_bookings") && <section className="delivery-admin-settings" aria-label="Delivery settings">
       <label>Automatic audit sampling (%)
         <input type="number" min="0" max="100" step="1" value={auditFrequency} onChange={(event) => setAuditFrequency(Number(event.target.value))} />
@@ -1402,7 +1493,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
     const canAssignOrder = (item.status === "shipped" || item.status === "failed") && itemLines.length > 0 && itemLines.every((line) => line.status === "shipped" || line.status === "failed");
     const canDeliver = canManage && (hasShippedItems || hasRetryItems);
     const deliveryEndpoint = `/api/orders/${item._id}/delivery`;
-    return <tr key={item._id}><td>#{item._id.slice(-8).toUpperCase()}<br />{item.deliveryAuditValid === false && <span className="delivery-flag">Audit history integrity check failed</span>}</td><td>{customer && <><strong>{customer.name}</strong><br />{customer.phone}<br />{[customer.address, customer.area, customer.union, customer.upazila, customer.district, customer.division].filter(Boolean).join(", ")}<br /></>}{itemLines.map((line) => `${line.title}${line.variantLabel ? ` (${line.variantLabel})` : ""} × ${line.quantity} ${unitLabel(line.unit)} · ৳${Number(line.unitPrice ?? 0).toLocaleString("en-BD")} each · ৳${(Number(line.unitPrice ?? 0) * Number(line.quantity ?? 0)).toLocaleString("en-BD")} total (${line.status})`).join(", ")}{riskFlags.map((flag) => <span className="delivery-flag" key={flag}>{flag}</span>)}</td><td>৳{Number(item.total ?? 0).toLocaleString("en-BD")}</td><td><span className="status-pill">{item.status}</span><br />{delivery?.assignment && <span className="delivery-meta">Assigned to {assignedStaff ? `${assignedStaff.name} (${assignedStaff.employeeId})` : delivery.assignment.assignedTo}</span>}<span className="delivery-meta">Admin verification: {delivery?.verificationStatus ?? "not_required"}</span>{item.deliveryAuditProtection && <span className="delivery-meta">Audit protection: {item.deliveryAuditProtection}</span>}{delivery?.deliveredAt && <span className="delivery-meta">Delivered {new Date(delivery.deliveredAt).toLocaleString()} · staff {delivery.deliveredBy}</span>}{delivery?.failedReason && <span className="delivery-meta">Failed: {delivery.failedReason}</span>}{delivery?.notes && <span className="delivery-meta">Note: {delivery.notes}</span>}{handovers.map((handover) => {
+    return <tr key={item._id}><td>#{item._id.slice(-8).toUpperCase()}<br />{item.deliveryAuditValid === false && <span className="delivery-flag">Audit history integrity check failed</span>}</td><td>{customer && <><strong>{customer.name}</strong><br />{customer.phone}<br />{[customer.address, customer.area, customer.union, customer.upazila, customer.district, customer.division].filter(Boolean).join(", ")}<br />{customer.location && <a className="delivery-meta" href={`https://www.google.com/maps/search/?api=1&query=${customer.location.latitude},${customer.location.longitude}`} target="_blank" rel="noopener noreferrer">Open customer location in Maps</a>}</>}{itemLines.map((line) => `${line.title}${line.variantLabel ? ` (${line.variantLabel})` : ""} × ${line.quantity} ${unitLabel(line.unit)} · ৳${Number(line.unitPrice ?? 0).toLocaleString("en-BD")} each · ৳${(Number(line.unitPrice ?? 0) * Number(line.quantity ?? 0)).toLocaleString("en-BD")} total (${line.status})`).join(", ")}{riskFlags.map((flag) => <span className="delivery-flag" key={flag}>{flag}</span>)}</td><td>৳{Number(item.total ?? 0).toLocaleString("en-BD")}</td><td><span className="status-pill">{item.status}</span><br />{delivery?.assignment && <span className="delivery-meta">Assigned to {assignedStaff ? `${assignedStaff.name} (${assignedStaff.employeeId})` : delivery.assignment.assignedTo}</span>}{delivery?.progress && <span className="delivery-meta">Delivery progress: {delivery.progress.replaceAll("_", " ")}</span>}{delivery?.cod && <span className="delivery-meta">COD due ৳{delivery.cod.due.toLocaleString("en-BD")} · collected ৳{delivery.cod.collected.toLocaleString("en-BD")} · settled ৳{delivery.cod.settled.toLocaleString("en-BD")} · discrepancy ৳{delivery.cod.discrepancy.toLocaleString("en-BD")}</span>}<span className="delivery-meta">Admin verification: {delivery?.verificationStatus ?? "not_required"}</span>{item.deliveryAuditProtection && <span className="delivery-meta">Audit protection: {item.deliveryAuditProtection}</span>}{delivery?.deliveredAt && <span className="delivery-meta">Delivered {new Date(delivery.deliveredAt).toLocaleString()} · staff {delivery.deliveredBy}</span>}{delivery?.failedReason && <span className="delivery-meta">Failed: {delivery.failedReason}</span>}{delivery?.notes && <span className="delivery-meta">Note: {delivery.notes}</span>}{handovers.map((handover) => {
       const remaining = Math.max(0, handover.acceptedQuantity - handover.verifiedDeliveredQuantity - handover.returnedQuantity - handover.missingQuantity - handover.disputedQuantity);
       return <div className="delivery-ledger" key={handover._id}>
         <strong>{handover.title} · assigned to {handover.assignedTo}</strong>
@@ -1431,6 +1522,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (quantity !== null) void update(deliveryEndpoint, "POST", { action: "assign_handover", productId: line.productId, ...(line.variantId ? { variantId: line.variantId } : {}), assignedTo: staff.id, assignedQuantity: Number(quantity) });
       }}>Assign {line.title}</button>)}
       {canDeliver && <>{(hasShippedItems || hasRetryItems) && <button className="inline-button" onClick={() => { const notes = window.prompt("Optional delivery notes", ""); if (notes === null) return; void update(deliveryEndpoint, "POST", { action: "delivered", notes, notifyCustomer: window.confirm("Send an in-site delivery notification to the customer?") }); }}>{hasRetryItems ? "Retry delivery / mark delivered" : "Mark delivered"}</button>}{hasShippedItems && <button className="inline-button" onClick={() => { const reason = window.prompt("Required reason for failed delivery"); if (reason?.trim()) void update(deliveryEndpoint, "POST", { action: "failed", reason: reason.trim() }); }}>Mark failed</button>}</>}
+      {can("manage_bookings") && delivery?.cod?.collectedAt && !delivery.cod.settledAt && <button className="inline-button" onClick={() => { const amount = window.prompt(`Physical COD amount received (reported: ৳${delivery.cod?.collected.toLocaleString("en-BD")})`, String(delivery.cod?.collected ?? 0)); if (amount === null) return; const settled = Number(amount); if (!amount.trim() || !Number.isFinite(settled) || settled < 0) { setError("Enter a valid COD settlement amount."); return; } void update(deliveryEndpoint, "POST", { action: "settle_order_cod", amount: settled }); }}>Settle order COD</button>}
       {can("manage_bookings") && <><button className="inline-button" onClick={() => { const reason = window.prompt("Reason for requesting admin verification or audit"); if (reason?.trim()) void update(deliveryEndpoint, "POST", { action: "request_verification", reason: reason.trim() }); }}>Request audit</button>{delivery?.verificationStatus === "pending" && <><button className="inline-button" onClick={() => void update(deliveryEndpoint, "POST", { action: "verify", status: "verified" })}>Verify delivery</button><button className="inline-button" onClick={() => { const notes = window.prompt("Reason for flagging this delivery"); if (notes?.trim()) void update(deliveryEndpoint, "POST", { action: "verify", status: "flagged", notes: notes.trim() }); }}>Flag delivery</button></>}</>}
       {canManage && itemLines.some((line) => line.status === "delivered" || line.status === "failed") && <button className="inline-button" onClick={() => { const counted = []; for (const line of itemLines.filter((entry) => entry.status === "delivered" || entry.status === "failed")) { if (!line.productId) { setError("Order product details are unavailable for return counting."); return; } const value = window.prompt(`Physical count received for ${line.title} (ordered: ${line.quantity})`, String(line.quantity)); if (value === null) return; const quantity = Number(value); if (!Number.isFinite(quantity) || quantity < 0 || quantity > line.quantity) { setError(`Enter a physical count from 0 to ${line.quantity} for ${line.title}.`); return; } if (quantity > 0) counted.push({ productId: line.productId, ...(line.variantId ? { variantId: line.variantId } : {}), countedQuantity: quantity }); } if (!counted.length) { setError("At least one returned product must be physically counted."); return; } const notes = window.prompt("Optional return receipt notes", ""); if (notes !== null) void update(deliveryEndpoint, "POST", { action: "record_return", items: counted, notes }); }}>Record physical return</button>}
       {can("manage_bookings") && pendingReturns.map((receipt) => <button className="inline-button" key={receipt._id} onClick={() => { const condition = window.prompt(`Inspect returned item condition for ${receipt.title}: good / damaged / disputed`, "good"); if (condition && ["good", "damaged", "disputed"].includes(condition)) void update(deliveryEndpoint, "POST", { action: "confirm_return", returnId: receipt._id, condition }); else if (condition !== null) setError("Choose good, damaged, or disputed. Only good items are restocked."); }}>Inspect and confirm return: {receipt.title} ({receipt.countedQuantity}/{receipt.expectedQuantity})</button>)}
@@ -1458,7 +1550,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
 
 function localizedName(item: Item) {
   const value = item.name ?? item.title;
-  if (typeof value === "object" && value !== null) return String(value.en ?? "Untitled");
+  if (typeof value === "object" && value !== null) return String(value.en || value.bn || "Untitled");
   return String(value ?? item.slug ?? "Untitled");
 }
 
