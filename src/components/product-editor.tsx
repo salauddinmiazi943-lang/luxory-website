@@ -5,6 +5,13 @@ import Image from "next/image";
 import { categoryProductPreset } from "@/lib/category-product-options";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 import { productUnits, quantityStep, unitLabel, type ProductUnit } from "@/lib/product-units";
+import { ImageUploadSettings } from "@/components/image-upload-settings";
+import {
+  DEFAULT_IMAGE_OPTIMIZATION_SETTINGS,
+  formatFileSize,
+  optimizeImage,
+  type ImageOptimizationSettings,
+} from "@/lib/image-optimization";
 
 type ProductOption = { id?: string; label: string; colorHex?: string; price: string; stock: string; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> };
 type ProductForEdit = {
@@ -85,6 +92,8 @@ export function ProductEditor({
   const [featured, setFeatured] = useState(Boolean(product.featured));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [imageUploadInfo, setImageUploadInfo] = useState("");
+  const [imageOptimizationSettings, setImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_IMAGE_OPTIMIZATION_SETTINGS);
 
   async function uploadImages(event: React.ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -101,8 +110,22 @@ export function ProductEditor({
     }
     setBusy(true);
     setError("");
+    setImageUploadInfo("");
     try {
-      const results = await Promise.allSettled(files.map((file) => uploadToCloudinary(file)));
+      const uploadFiles: File[] = [];
+      const sizeSummaries: string[] = [];
+      for (const file of files) {
+        try {
+          const result = await optimizeImage(file, imageOptimizationSettings);
+          uploadFiles.push(result.file);
+          sizeSummaries.push(`${file.name}: ${formatFileSize(file.size)} → ${formatFileSize(result.file.size)}. ${result.message}`);
+        } catch (reason) {
+          uploadFiles.push(file);
+          sizeSummaries.push(`${file.name}: optimization failed; the original (${formatFileSize(file.size)}) will be uploaded. ${reason instanceof Error ? reason.message : "Image optimization failed."}`);
+        }
+      }
+      setImageUploadInfo(sizeSummaries.join(" "));
+      const results = await Promise.allSettled(uploadFiles.map((file) => uploadToCloudinary(file)));
       const urls = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       setImages((current) => [...current, ...urls]);
       const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -232,7 +255,7 @@ export function ProductEditor({
         </>}
 
         {userRole !== "vendor" && <div className="field"><label htmlFor="edit-product-vendor">Vendor</label><select id="edit-product-vendor" value={vendor} onChange={(event) => setVendor(event.target.value)}><option value="">Store product</option>{vendors.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.email}</option>)}</select></div>}
-        <div className="field wide"><label htmlFor="edit-product-images">Product images (up to 12)</label><input id="edit-product-images" type="file" accept="image/*" multiple disabled={busy || images.length >= 12} onChange={uploadImages} />{images.length > 0 && <><small className="subtle">{images.length} image(s)</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}><Image src={url} alt={`Product image ${index + 1}`} width={224} height={176} unoptimized /><button type="button" disabled={busy} aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
+        <div className="field wide"><label htmlFor="edit-product-images">Product images (up to 12)</label><ImageUploadSettings idPrefix="edit-product-images" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input id="edit-product-images" type="file" accept="image/*" multiple disabled={busy || images.length >= 12} onChange={uploadImages} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s)</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}><Image src={url} alt={`Product image ${index + 1}`} width={224} height={176} unoptimized /><button type="button" disabled={busy} aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
         {userRole !== "vendor" && <div className="wide product-editor-checks"><label className="admin-check"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Active</label><label className="admin-check"><input type="checkbox" checked={featured} onChange={(event) => setFeatured(event.target.checked)} /> Featured</label></div>}
         <footer className="product-editor-actions wide"><button type="button" className="button-secondary" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy}>{busy ? "Saving…" : "Save product"}</button></footer>
       </form>

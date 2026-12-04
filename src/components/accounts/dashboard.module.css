@@ -7,6 +7,84 @@
 @media(max-width:560px){.pieLayout{grid-template-columns:1fr}.pieChart{width:130px;height:130px;margin:0 auto}}
 @media(max-width:560px){.partyEntry{grid-column:1;align-items:stretch;flex-direction:column}.partyEntry button{align-self:flex-start}}
 
+.shell {
+  --ink: #241A1A;
+  --sage: #800020;
+  --gold: #D4AF37;
+  --paper: #FFF8EF;
+  --line: rgba(87, 0, 22, .11);
+  background: #FFF8EF;
+  color: #241A1A;
+}
+
+.hero {
+  background: linear-gradient(120deg, #570016, #800020 68%, #D4AF37);
+}
+
+.hero p,
+.heroActions label {
+  color: #FFF8EF;
+}
+
+.eyebrow {
+  color: #D4AF37;
+}
+
+.primaryButton,
+.calculatorToggle,
+.keypad .equalKey {
+  background: #800020;
+  color: #FFFFFF;
+}
+
+.tabs .activeTab {
+  background: #800020;
+  color: #FFFFFF;
+}
+
+.tabs button:hover {
+  background: #FFF8EF;
+  color: #800020;
+}
+
+.form input:focus,
+.form select:focus,
+.form textarea:focus,
+.inlineForm input:focus,
+.inlineForm select:focus {
+  border-color: #D4AF37;
+  box-shadow: 0 0 0 4px rgba(212, 175, 55, .2);
+}
+
+.inlineForm button {
+  background: rgba(212, 175, 55, .2);
+  color: #570016;
+}
+
+.calculator output {
+  background: #FFF8EF;
+  color: #241A1A;
+}
+
+.keypad button {
+  background: #FFF8EF;
+  color: #241A1A;
+}
+
+.keypad button:hover,
+.keypad .opKey {
+  background: rgba(212, 175, 55, .25);
+  color: #570016;
+}
+
+.bars span {
+  background: linear-gradient(#800020, #570016);
+}
+
+.categoryBars progress {
+  accent-color: #800020;
+}
+
 /* Clear visual hierarchy for daily account work */
 .shell{max-width:1440px;padding:28px clamp(16px,3vw,44px) 100px;background:#f5f7f3;color:#24372d;font-family:var(--font-bengali,inherit);line-height:1.65}
 .hero{position:relative;overflow:hidden;padding:32px clamp(22px,4vw,48px);border-radius:24px;background:linear-gradient(120deg,#153d30,#27654c 68%,#b08c4d);box-shadow:0 16px 38px #183d2a22}

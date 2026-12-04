@@ -49,7 +49,6 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
   const wishlisted = isWishlisted(id);
   const wishlistItem: WishlistItem = { ...product, title: product.title ?? { en: title } };
   const href = product._id ? `/products/${product.slug || id}` : "/products";
-
   return <motion.article
     className="product-card"
     initial={{ opacity: 0, y: 12 }}
@@ -73,7 +72,7 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
         </AnimatePresence>
       </div> : image ? <Image src={image} alt="" fill unoptimized sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" /> : <span className="product-placeholder">{icons[index % icons.length]}</span>}
       {pricing.discountPercent > 0 ? <span className="sale-tag">{pricing.discountPercent}% OFF</span> : null}
-      {stock <= 0 ? <span className="sale-tag" style={{ left: "auto", right: 10, background: "#6b6b6b", color: "#FFFFFF" }}>Out of stock</span> : null}
+      {stock <= 0 ? <span className="sale-tag" style={{ left: "auto", right: 10, background: "var(--primary-dark)", color: "var(--primary-text)" }}>Out of stock</span> : null}
     </Link>
     <div className="product-meta"><span className="product-category">{product.category?.name?.[locale] || product.category?.name?.en || t("shop")}</span><div className="product-card-actions"><button type="button" className={`product-card-wishlist${wishlisted ? " is-active" : ""}`} aria-label={`${wishlisted ? "Remove from" : "Add to"} wishlist: ${title}`} aria-pressed={wishlisted} onClick={() => toggleWishlist(wishlistItem)}><Heart size={16} fill={wishlisted ? "currentColor" : "none"} /></button></div></div>
     <Link href={href} className="product-title">{title}</Link>

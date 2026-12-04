@@ -42,6 +42,10 @@ export async function PATCH(request: Request, { params }: Context) {
       assignedBy: access.user.id,
       assignedAt,
     };
+    order.delivery.progress = "assigned";
+    if (order.paymentMethod === "COD" && !order.delivery.cod) {
+      order.delivery.cod = { due: order.total, collected: 0, settled: 0, discrepancy: 0 };
+    }
     order.delivery.assignmentHistory.push({
       assignedTo: parsed.data.deliveryStaffId,
       assignedBy: access.user.id,

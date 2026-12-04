@@ -14,6 +14,9 @@ import { orderIdFilter } from "@/lib/order-id";
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const schema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("progress"), status: z.enum(["picked_up", "out_for_delivery"]) }),
+  z.object({ action: z.literal("record_order_cod"), amount: z.number().min(0).max(1_000_000_000) }),
+  z.object({ action: z.literal("settle_order_cod"), amount: z.number().min(0).max(1_000_000_000) }),
   z.object({ action: z.literal("delivered"), notes: z.string().trim().max(1000).default(""), notifyCustomer: z.boolean().default(false) }),
   z.object({ action: z.literal("failed"), reason: z.string().trim().min(3).max(500) }),
   z.object({ action: z.literal("request_verification"), reason: z.string().trim().min(3).max(500) }),
@@ -38,6 +41,12 @@ const schema = z.discriminatedUnion("action", [
 const statusTransitions: Record<string, string[]> = {
   shipped: ["delivered", "failed"],
   failed: ["delivered"],
+};
+const deliveryProgressTransitions: Record<string, string[]> = {
+  assigned: ["picked_up"],
+  picked_up: ["out_for_delivery"],
+  failed: ["picked_up"],
+  out_for_delivery: [],
 };
 
 type Context = { params: Promise<{ id: string }> };
@@ -135,15 +144,21 @@ export async function POST(request: Request, { params }: Context) {
       return Response.json({ error: "Too many delivery reports. Please try again later." }, { status: 429 });
     }
 
-    const adminOnly = ["resolve_report", "request_verification", "verify", "confirm_return", "assign_handover", "verify_handover", "reconcile_handover", "settle_cod"].includes(action.action);
+    const adminOnly = ["resolve_report", "request_verification", "verify", "confirm_return", "assign_handover", "verify_handover", "reconcile_handover", "settle_cod", "settle_order_cod"].includes(action.action);
     if (adminOnly && !admin) return Response.json({ error: "Admin permission required" }, { status: 403 });
     if (action.action === "report" || action.action === "read_notifications") {
       if (access.user.role !== "customer") return Response.json({ error: "Customer access required" }, { status: 403 });
     } else if (!adminOnly && !deliveryActor) {
       return Response.json({ error: "Delivery staff access required" }, { status: 403 });
     }
-    if (access.user.role === "delivery_staff" && action.action !== "delivered" && action.action !== "failed") {
+    if (access.user.role === "delivery_staff" && !["progress", "record_order_cod", "delivered", "failed"].includes(action.action)) {
       return Response.json({ error: "Delivery staff can only update their assigned order outcome" }, { status: 403 });
+    }
+    if (action.action === "record_order_cod" && !admin && access.user.role !== "delivery_staff") {
+      return Response.json({ error: "Delivery staff access required" }, { status: 403 });
+    }
+    if (action.action === "progress" && !admin && access.user.role !== "delivery_staff") {
+      return Response.json({ error: "Delivery staff access required" }, { status: 403 });
     }
 
     await connectDb();
@@ -185,6 +200,67 @@ export async function POST(request: Request, { params }: Context) {
       if (!ownsOrder) return Response.json({ error: "Order not found" }, { status: 404 });
       const readAt = new Date();
       for (const notification of order.delivery.notifications) if (!notification.readAt) notification.readAt = readAt;
+    } else if (action.action === "record_order_cod") {
+      if (order.paymentMethod !== "COD") {
+        return Response.json({ error: "COD collection is not configured for this order" }, { status: 409 });
+      }
+      if (order.status !== "delivered") {
+        return Response.json({ error: "COD can only be recorded after delivery is complete" }, { status: 409 });
+      }
+      if (!order.delivery.assignment || (!admin && !assignedToDeliveryStaff)) {
+        return Response.json({ error: "This order is not assigned to you" }, { status: 403 });
+      }
+      order.delivery.cod ??= { due: order.total, collected: 0, settled: 0, discrepancy: 0 };
+      if (order.delivery.cod.settledAt) {
+        return Response.json({ error: "COD has already been settled" }, { status: 409 });
+      }
+      if (action.amount > order.delivery.cod.due) {
+        return Response.json({ error: "Collected amount cannot exceed COD due" }, { status: 400 });
+      }
+      order.delivery.cod.collected = action.amount;
+      order.delivery.cod.collectedAt = new Date();
+      order.delivery.cod.collectedBy = actorId;
+      audit(order, id, access.user, "delivery_staff_recorded_order_cod", `${action.amount} of ${order.delivery.cod.due}`);
+    } else if (action.action === "settle_order_cod") {
+      if (order.paymentMethod !== "COD" || !order.delivery.cod) {
+        return Response.json({ error: "COD collection is not configured for this order" }, { status: 409 });
+      }
+      if (order.status !== "delivered") {
+        return Response.json({ error: "COD can only be settled after delivery is complete" }, { status: 409 });
+      }
+      if (!order.delivery.cod.collectedAt) {
+        return Response.json({ error: "Delivery staff must record the collected COD before settlement" }, { status: 409 });
+      }
+      if (order.delivery.cod.settledAt) {
+        return Response.json({ error: "COD has already been settled" }, { status: 409 });
+      }
+      if (action.amount > order.delivery.cod.due) {
+        return Response.json({ error: "Settled amount cannot exceed COD due" }, { status: 400 });
+      }
+      order.delivery.cod.settled = action.amount;
+      order.delivery.cod.discrepancy = Math.abs(action.amount - order.delivery.cod.collected);
+      order.delivery.cod.settledAt = new Date();
+      order.delivery.cod.settledBy = actorId;
+      audit(order, id, access.user, "admin_settled_order_cod", `${action.amount} settled; ${order.delivery.cod.discrepancy} discrepancy`);
+    } else if (action.action === "progress") {
+      if (!order.delivery.assignment) {
+        return Response.json({ error: "Assign this order to delivery staff before updating its progress" }, { status: 409 });
+      }
+      if (!["shipped", "failed"].includes(order.status)) {
+        return Response.json({ error: "Only shipped orders can have delivery progress updates" }, { status: 409 });
+      }
+      const currentProgress = order.delivery.progress ?? "assigned";
+      if (!deliveryProgressTransitions[currentProgress]?.includes(action.status)) {
+        return Response.json({ error: "This delivery progress step is not available yet" }, { status: 409 });
+      }
+      order.delivery.progress = action.status;
+      order.delivery.notifications.push({
+        message: action.status === "picked_up"
+          ? "Your order has been picked up by the delivery team."
+          : "Your order is out for delivery.",
+        createdAt: new Date(),
+      });
+      audit(order, id, access.user, `delivery_${action.status}`);
     } else if (action.action === "delivered" || action.action === "failed") {
       const affected = order.items.filter((item) => {
         const handovers = order.delivery.handovers.filter((entry) => String(entry.productId) === String(item.productId) && String(entry.variantId ?? "") === String(item.variantId ?? ""));
@@ -206,6 +282,7 @@ export async function POST(request: Request, { params }: Context) {
         }
       }
       order.status = aggregateOrderStatus(order.items.map((item) => item.status));
+      order.delivery.progress = action.action;
       if (action.action === "delivered") {
         order.delivery.deliveredAt = new Date();
         order.delivery.deliveredBy = actorId;
@@ -213,11 +290,16 @@ export async function POST(request: Request, { params }: Context) {
         order.delivery.failedAt = undefined;
         order.delivery.failedBy = undefined;
         order.delivery.failedReason = "";
-        if (action.notifyCustomer) order.delivery.notifications.push({ message: "Your order has been marked as delivered.", createdAt: new Date() });
+        if (action.notifyCustomer || access.user.role === "delivery_staff") {
+          order.delivery.notifications.push({ message: "Your order has been marked as delivered.", createdAt: new Date() });
+        }
       } else {
         order.delivery.failedAt = new Date();
         order.delivery.failedBy = actorId;
         order.delivery.failedReason = action.reason;
+        if (access.user.role === "delivery_staff") {
+          order.delivery.notifications.push({ message: "A delivery attempt was unsuccessful. Our team will follow up.", createdAt: new Date() });
+        }
       }
       const details = action.action === "delivered" ? action.notes : action.reason;
       audit(order, id, access.user, `delivery_${action.action}`, `${details}${details ? "; " : ""}items: ${affected.length}`);

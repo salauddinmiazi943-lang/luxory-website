@@ -12,6 +12,10 @@ export async function POST(request: Request) {
   if (session) {
     const access = await requireUser(["super_admin", "admin", "vendor", "customer", "reseller", "wholesaler"]);
     if ("error" in access) return access.error;
+    if (purpose === "banner-media" && access.user.role !== "super_admin"
+      && (access.user.role !== "admin" || !hasPermission(access.user, "manage_banners"))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     if (["customer", "reseller", "wholesaler"].includes(access.user.role) && purpose !== "vendor-document" && purpose !== "product-review") {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
@@ -25,10 +29,10 @@ export async function POST(request: Request) {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
   const apiKey = process.env.CLOUDINARY_API_KEY;
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
-  if (!cloudName || !apiKey || !apiSecret) return Response.json({ error: "Image uploads are not configured" }, { status: 503 });
+  if (!cloudName || !apiKey || !apiSecret) return Response.json({ error: "Media uploads are not configured" }, { status: 503 });
   const timestamp = Math.floor(Date.now() / 1000);
-  const folder = purpose === "vendor-document" ? "eshop/vendor-documents" : purpose === "product-review" ? "eshop/product-reviews" : "eshop";
-  const allowedFormats = purpose === "vendor-document" ? "pdf,jpg,jpeg,png,webp" : "jpg,jpeg,png,webp";
+  const folder = purpose === "vendor-document" ? "eshop/vendor-documents" : purpose === "product-review" ? "eshop/product-reviews" : purpose === "banner-media" ? "eshop/banners" : "eshop";
+  const allowedFormats = purpose === "vendor-document" ? "pdf,jpg,jpeg,png,webp" : purpose === "banner-media" ? "jpg,jpeg,png,webp,mp4,webm" : "jpg,jpeg,png,webp";
   const signature = createHash("sha1").update(`allowed_formats=${allowedFormats}&folder=${folder}&timestamp=${timestamp}${apiSecret}`).digest("hex");
   return Response.json({ cloudName, apiKey, timestamp, folder, signature, allowedFormats });
 }

@@ -12,6 +12,7 @@ import { markVoucherUsed, validateVoucherForCheckout } from "@/lib/reward-vouche
 import { auditProtectionMode, verifyDeliveryAudit } from "@/lib/delivery-audit";
 import { createDeliveryAccessKey } from "@/lib/delivery-security";
 import { resolveBangladeshAddress } from "@/lib/bangladesh-locations";
+import { geocodeDeliveryAddress } from "@/lib/delivery-geocoding";
 import { recordStockMovements } from "@/lib/stock-movements";
 
 const PAYMENT_METHODS = ["COD", "BKASH", "NAGAD", "ROCKET", "BANK"] as const;
@@ -26,6 +27,10 @@ const schema = z.object({
     divisionId: z.string().max(12).optional(), districtId: z.string().max(12).optional(),
     upazilaId: z.string().max(12).optional(), unionId: z.string().max(12).optional(),
     union: z.string().trim().max(120).optional().default(""),
+    location: z.object({
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+    }).optional(),
     address: z.string().trim().min(5).max(500), notes: z.string().trim().max(2000).default(""),
   }),
   deliveryArea: z.enum(["inside_dhaka", "outside_dhaka"]).optional(),
@@ -89,6 +94,11 @@ export async function GET() {
           deliveryCharge: 0,
           delivery: {
             verificationStatus: order.delivery?.verificationStatus,
+            progress: order.delivery?.progress ?? (
+              order.status === "delivered" || order.status === "failed"
+                ? order.status
+                : order.delivery?.assignment ? "assigned" : undefined
+            ),
             deliveredAt: order.delivery?.deliveredAt,
             deliveredBy: order.delivery?.deliveredBy,
             notes: order.delivery?.notes,
@@ -239,6 +249,14 @@ export async function POST(request: Request) {
       const trx = (parsed.data.paymentTransactionId || parsed.data.bkashTransactionId || "").trim().toUpperCase();
       const senderNum = (parsed.data.paymentSenderNumber || parsed.data.bkashSenderNumber || "").trim();
       const senderInfo = (parsed.data.paymentSenderAccountInfo || "").trim();
+      const deliveryLocation = submittedLocation.location ?? await geocodeDeliveryAddress({
+        address: submittedLocation.address,
+        area: submittedLocation.area,
+        union: submittedLocation.union,
+        upazila: location?.upazila?.name ?? submittedLocation.upazila,
+        district: location?.district.name ?? submittedLocation.district,
+        division: location?.division.name ?? submittedLocation.division,
+      });
       const order = await Order.create({
         customer: customerId,
         customerInfo: {
@@ -255,6 +273,7 @@ export async function POST(request: Request) {
           union,
           unionId: submittedLocation.unionId,
           unionBn: undefined,
+          ...(deliveryLocation ? { location: deliveryLocation } : {}),
           area: (area ?? "").trim(),
           address,
           email: customerEmail,

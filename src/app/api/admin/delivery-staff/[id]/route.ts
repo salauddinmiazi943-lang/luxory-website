@@ -34,9 +34,13 @@ export async function PATCH(request: Request, { params }: Context) {
     const { password, ...rest } = parsed.data;
     const update: Record<string, unknown> = { ...rest };
     if (password) update.passwordHash = await bcrypt.hash(password, 12);
+    const updateOperation = {
+      $set: update,
+      ...(rest.status && rest.status !== "active" ? { $unset: { liveLocation: 1 } } : {}),
+    };
     const item = await User.findOneAndUpdate(
       { _id: id, role: "delivery_staff" },
-      { $set: update },
+      updateOperation,
       { new: true, runValidators: true },
     ).select("employeeId name email phone address status createdAt");
     if (!item) return NextResponse.json({ error: "Delivery staff account not found" }, { status: 404 });

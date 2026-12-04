@@ -4,12 +4,16 @@ import { Offer } from "@/lib/models";
 import { requirePermission } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, safeLink, translated } from "@/lib/http";
 
-const localized = z.object({ en: z.string().trim().min(1).max(500), bn: z.string().trim().max(500).optional() });
+const optionalLocalized = z.object({
+  en: z.string().trim().max(500).optional().default(""),
+  bn: z.string().trim().max(500).optional().default(""),
+});
+const offerLink = z.preprocess((value) => typeof value === "string" && !value.trim() ? "/products" : value, safeLink()).default("/products");
 const schema = z.object({
-  title: localized.optional(),
-  subtitle: localized.optional(),
-  image: cloudinaryUrl().optional(),
-  link: safeLink().optional(),
+  title: optionalLocalized.optional(),
+  subtitle: optionalLocalized.optional(),
+  image: z.union([cloudinaryUrl(), z.literal("")]).optional(),
+  link: offerLink.optional(),
   active: z.boolean().optional(),
   order: z.number().int().optional(),
   startDate: z.string().datetime().optional().transform((val) => (val ? new Date(val) : undefined)),
@@ -27,8 +31,8 @@ export async function PATCH(request: Request, { params }: Context) {
     if (!/^[a-f\d]{24}$/i.test(id)) return Response.json({ error: "Invalid offer id" }, { status: 400 });
     await connectDb();
     const changes: Record<string, unknown> = { ...parsed.data };
-    if (parsed.data.title) changes.title = await translated(parsed.data.title);
-    if (parsed.data.subtitle) changes.subtitle = await translated(parsed.data.subtitle);
+    if (parsed.data.title) changes.title = parsed.data.title.en || parsed.data.title.bn ? await translated(parsed.data.title) : parsed.data.title;
+    if (parsed.data.subtitle) changes.subtitle = parsed.data.subtitle.en || parsed.data.subtitle.bn ? await translated(parsed.data.subtitle) : parsed.data.subtitle;
     const item = await Offer.findByIdAndUpdate(id, changes, { new: true, runValidators: true });
     if (!item) return Response.json({ error: "Offer not found" }, { status: 404 });
     return Response.json({ item });

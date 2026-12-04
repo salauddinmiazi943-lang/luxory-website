@@ -25,6 +25,7 @@ export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transiti
   const [paused, setPaused] = useState(false);
   const [visible, setVisible] = useState(true);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const videoRefs = useRef<Array<HTMLVideoElement | null>>([]);
 
   const count = slides.length;
   const activeIndex = count > 0 ? ((index % count) + count) % count : 0;
@@ -50,6 +51,12 @@ export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transiti
     const timer = window.setTimeout(() => step(1), autoplayMs);
     return () => window.clearTimeout(timer);
   }, [activeIndex, count, paused, visible, autoplayMs, step]);
+
+  useEffect(() => {
+    videoRefs.current.forEach((video, position) => {
+      if (video && (position !== activeIndex || paused || !visible)) video.pause();
+    });
+  }, [activeIndex, paused, visible]);
 
   const onTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     const point = event.touches[0];
@@ -98,18 +105,33 @@ export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transiti
               draggable={false}
               style={{ transitionDuration: `${transitionMs}ms` }}
             >
-              <picture>
-                <source media="(max-width: 767px)" srcSet={slide.mobileImage} />
-                <img
+              {slide.mediaType === "video" ? (
+                <video
+                  ref={(element) => { videoRefs.current[position] = element; }}
                   src={slide.desktopImage}
-                  alt={slide.alt}
+                  aria-label={slide.alt}
                   width={1600}
                   height={500}
-                  loading={position === 0 ? "eager" : "lazy"}
-                  decoding="async"
-                  draggable={false}
+                  autoPlay={active && !paused && visible}
+                  muted
+                  loop
+                  playsInline
+                  preload={active ? "metadata" : "none"}
                 />
-              </picture>
+              ) : (
+                <picture>
+                  <source media="(max-width: 767px)" srcSet={slide.mobileImage} />
+                  <img
+                    src={slide.desktopImage}
+                    alt={slide.alt}
+                    width={1600}
+                    height={500}
+                    loading={position === 0 ? "eager" : "lazy"}
+                    decoding="async"
+                    draggable={false}
+                  />
+                </picture>
+              )}
               <span className="hero-slider-overlay">
                 <span className="hero-slider-content">
                   {title ? <span className="hero-slider-title">{title}</span> : null}
