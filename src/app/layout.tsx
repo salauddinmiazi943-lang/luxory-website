@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   title: { default: "Luxora Global Trade | Premium Quality Products", template: "%s | Luxora Global Trade" },
   description: "Discover premium quality products at Luxora Global Trade. Committed to faith, honesty, and high-quality products.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
-  icons: { icon: "/luxora-logo.png", apple: "/luxora-logo.png" },
+  icons: { icon: "/images/logo/luxora-logo.png", apple: "/images/logo/luxora-logo.png" },
 };
 
 export const viewport: Viewport = {

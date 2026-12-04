@@ -59,7 +59,7 @@ export function SiteHeader() {
       <div className="wrap main-header">
         <button aria-label="Toggle navigation" className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
         <Link className="brand" href="/" aria-label="Luxora Global Trade">
-          <Image src="/luxora-logo.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="(max-width: 650px) 160px, (max-width: 900px) 200px, 260px" priority />
+          <Image src="/images/logo/luxora-logo.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="(max-width: 650px) 160px, (max-width: 900px) 200px, 260px" priority />
         </Link>
         <form
           className="search-box"
