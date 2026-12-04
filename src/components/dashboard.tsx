@@ -13,12 +13,14 @@ import { DeliveryStaffManager } from "@/components/delivery-staff-manager";
 import { AdminTradeRequests } from "@/components/admin-trade-requests";
 import { VendorPermissionsManager } from "@/components/vendor-permissions-manager";
 import { AdminHomepageContent } from "@/components/admin-homepage-content";
+import { OfferManager } from "@/components/offer-manager";
 import { AdminWhatsAppSettings } from "@/components/admin-whatsapp-settings";
 import { AdminDeliveryTracking } from "@/components/admin-delivery-tracking";
 import { isVideoMediaUrl } from "@/lib/media";
 import { ImageUploadSettings } from "@/components/image-upload-settings";
 import {
   DEFAULT_IMAGE_OPTIMIZATION_SETTINGS,
+  DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS,
   formatFileSize,
   optimizeImage,
   type ImageOptimizationSettings,
@@ -29,8 +31,8 @@ type Item = Record<string, unknown> & {
   _id: string; status?: string; title?: { en?: string; bn?: string }; name?: { en?: string; bn?: string };
   description?: { en?: string; bn?: string }; productDetails?: string; subtitle?: { en?: string; bn?: string };
   slug?: string; price?: number; discountPrice?: number; stock?: number; featured?: boolean; active?: boolean;
-  image?: string; link?: string; order?: number; vendor?: string | { _id: string; name?: string; shopName?: string };
-  category?: string | { _id: string; name?: { en?: string; bn?: string } }; images?: string[]; total?: number;
+  image?: string; media?: string[]; link?: string; order?: number; vendor?: string | { _id: string; name?: string; shopName?: string };
+  category?: string | { _id: string; name?: { en?: string; bn?: string } }; parentCategory?: string | null; archived?: boolean; images?: string[]; total?: number;
   approved?: boolean; customerInfo?: { name?: string; phone?: string; address?: string; notes?: string; division?: string; district?: string; upazila?: string; union?: string; area?: string; location?: { latitude: number; longitude: number } };
   createdByName?: string; createdByRole?: string; deletedByName?: string; deletedByRole?: string; deletedAt?: string; deletedActive?: boolean;
   customerName?: string; message?: string; rating?: number; adminReply?: string; createdAt?: string; repliedAt?: string;
@@ -153,9 +155,11 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [notice, setNotice] = useState("");
   const [imageUploadInfo, setImageUploadInfo] = useState("");
   const [imageOptimizationSettings, setImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_IMAGE_OPTIMIZATION_SETTINGS);
+  const [productImageOptimizationSettings, setProductImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS);
   const [busy, setBusy] = useState(false);
   const [image, setImage] = useState("");
   const [images, setImages] = useState<string[]>([]);
+  const [bannerMedia, setBannerMedia] = useState<string[]>([]);
   const [productVariants, setProductVariants] = useState<ProductVariantDraft[]>([]);
   const [productAttributeValues, setProductAttributeValues] = useState<Record<string, string | number | boolean | string[]>>({});
   const [productUnit, setProductUnit] = useState<ProductUnit>("piece");
@@ -376,7 +380,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           ...(attributeDefinitions ? { attributeDefinitions } : {}),
         };
       } else if (tab === "Banners") {
-        if (!image) throw new Error("Upload a banner image or video before adding the banner.");
+        if (!bannerMedia.length) throw new Error("Upload at least one banner image or video before adding the banner.");
         endpoint = "/api/banners";
         const buttonText = text("buttonText");
         const bgColor = String(form.get("bgColor") ?? "").trim();
@@ -391,9 +395,10 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         body = {
           title: text("title"),
           subtitle: text("subtitle"),
-          buttonText: buttonText.en ? buttonText : undefined,
+          buttonText: buttonText.en || buttonText.bn ? buttonText : undefined,
           bgColor: bgColor || undefined,
-          image,
+          image: bannerMedia[0],
+          media: bannerMedia,
           link,
           order: Number(form.get("order") || 0),
           active: form.get("active") === "on",
@@ -456,14 +461,14 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           : result.error || "Could not save");
       }
       const savedItem = (result as { item?: Item }).item;
-      formElement.reset(); setImage(""); setImages([]); setProductVariants([]); setProductUnit("piece"); setSelectedProductCategory(""); setSelectedPermissions([]);
+      formElement.reset(); setImage(""); setImages([]); setBannerMedia([]); setProductVariants([]); setProductUnit("piece"); setSelectedProductCategory(""); setSelectedPermissions([]);
       await load(tab);
       if (tab === "Banners") {
         if (!savedItem?._id) {
           setNotice("Banner request succeeded, but the saved banner could not be confirmed. Refresh and check the banner list.");
         } else if (savedItem.active === false) {
           setNotice("Banner saved, but it is inactive so it will not appear on the homepage hero section. Activate it to display it.");
-        } else if (typeof savedItem.image !== "string" || !/^https?:\/\//.test(savedItem.image)) {
+        } else if (!(savedItem.media?.length || (typeof savedItem.image === "string" && /^https?:\/\//.test(savedItem.image)))) {
           setNotice("Banner saved, but its media URL is missing or invalid so it cannot be displayed on the homepage.");
         } else {
           setNotice("Banner saved and active. It should now appear in the homepage hero section.");
@@ -479,8 +484,9 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   async function uploadFile(event: React.ChangeEvent<HTMLInputElement>, multiple = false, purpose?: "banner-media") {
     const input = event.target;
     const files = Array.from(input.files ?? []);
-    if (multiple && images.length + files.length > 12) {
-      setError(`You can upload up to 12 images. ${images.length} already uploaded.`);
+    const existingMediaCount = purpose === "banner-media" ? bannerMedia.length : images.length;
+    if (multiple && existingMediaCount + files.length > 12) {
+      setError(`You can upload up to 12 ${purpose === "banner-media" ? "banner media files" : "product images"}. ${existingMediaCount} already uploaded.`);
       input.value = "";
       return;
     }
@@ -506,7 +512,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           continue;
         }
         try {
-          const result = await optimizeImage(file, imageOptimizationSettings);
+          const settings = purpose === "banner-media" ? imageOptimizationSettings : multiple ? productImageOptimizationSettings : imageOptimizationSettings;
+          const result = await optimizeImage(file, settings);
           uploadFiles.push(result.file);
           sizeSummaries.push(`${file.name}: ${formatFileSize(file.size)} → ${formatFileSize(result.file.size)}. ${result.message}`);
         } catch (reason) {
@@ -517,7 +524,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       setImageUploadInfo(sizeSummaries.join(" "));
       const results = await Promise.allSettled(uploadFiles.map((file) => uploadToCloudinary(file, purpose)));
       const urls = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-      if (multiple) setImages((current) => [...current, ...urls]);
+      if (multiple && purpose === "banner-media") setBannerMedia((current) => [...current, ...urls]);
+      else if (multiple) setImages((current) => [...current, ...urls]);
       else if (urls[0]) setImage(urls[0]);
       const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
       if (failure) {
@@ -701,7 +709,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                 <div className="field"><label>Default product options</label><select name="variantTemplate" defaultValue=""><option value="">Detect from category name</option>{VARIANT_TEMPLATE_KEYS.filter((key) => key !== "standard_default").map((key) => <option key={key} value={key}>{variantTemplateForKey(key).label}</option>)}</select><small className="subtle">These suggested options appear when this category is selected for a new product.</small></div>
                 <div className="field"><label>Order / Priority</label><input name="order" type="number" defaultValue={0} /></div>
                 <div className="field wide"><label>Dynamic attribute definitions (JSON)</label><textarea name="attributeDefinitions" rows={8} placeholder="Enter a JSON array of attribute definitions" /><small className="subtle">Types: text, number, select, multiselect, boolean, colour. Select/colour options use an options array.</small></div>
-                <div className="field wide"><label>Category image / icon</label><ImageUploadSettings idPrefix="dashboard-category-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/*" onChange={(event) => uploadFile(event)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{image && <small className="subtle">Image uploaded</small>}</div>
+                <div className="field wide"><label>Category image / icon</label><ImageUploadSettings idPrefix="dashboard-category-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/*" onChange={(event) => uploadFile(event)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{image && <><small className="subtle">Image uploaded</small><div className="product-image-previews"><div className="product-image-preview category-image-preview"><Image src={image} alt="Uploaded category image preview" width={224} height={176} unoptimized /><button type="button" disabled={busy} onClick={() => setImage("")}>Remove image</button></div></div></>}</div>
                 <label className="admin-check"><input type="checkbox" name="isFeatured" /> Show in homepage category strip (Featured)</label>
                 <label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label>
               </span>}
@@ -712,7 +720,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                 <div className="field"><label>Background color (optional)</label><input name="bgColor" defaultValue="" maxLength={120} placeholder="#020617, CSS color, or gradient" /></div><div className="field"><label>Destination link (optional)</label><input name="link" defaultValue="" placeholder="e.g. /products or https://example.com" maxLength={500} /></div>
                 <div className="field"><label>Sort order</label><input name="order" type="number" defaultValue={0} /></div><div className="field"><label>Start date (optional)</label><input name="startDate" type="datetime-local" /></div>
                 <div className="field"><label>End date (optional)</label><input name="endDate" type="datetime-local" /></div><div className="field"></div>
-                <div className="field wide"><label>Banner image or video</label><small className="subtle">JPG, PNG, WebP (up to 10 MB) or MP4, WebM (up to 50 MB).</small><ImageUploadSettings idPrefix="dashboard-banner-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" onChange={(event) => uploadFile(event, false, "banner-media")} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{image && <><small className="subtle">Media uploaded</small><div className="product-image-previews"><div className="product-image-preview">{isVideoMediaUrl(image) ? <video src={image} aria-label="Uploaded banner video preview" controls muted playsInline preload="metadata" width={448} height={176} /> : <Image src={image} alt="Uploaded banner preview" width={448} height={176} unoptimized />}<button type="button" onClick={() => setImage("")}>Remove media</button></div></div></>}</div>
+                <div className="field wide"><label>Banner gallery (up to 12 images/videos)</label><small className="subtle">JPG, PNG, WebP (up to 10 MB) or MP4, WebM (up to 50 MB). Select multiple files at once; they rotate within this banner slide.</small><ImageUploadSettings idPrefix="dashboard-banner-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple disabled={busy || bannerMedia.length >= 12} onChange={(event) => uploadFile(event, true, "banner-media")} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{bannerMedia.length > 0 && <><small className="subtle">{bannerMedia.length} media file(s) uploaded</small><div className="product-image-previews">{bannerMedia.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}>{isVideoMediaUrl(url) ? <video src={url} aria-label={`Uploaded banner video ${index + 1}`} controls muted playsInline preload="metadata" width={224} height={176} /> : <Image src={url} alt={`Uploaded banner image ${index + 1}`} width={224} height={176} unoptimized />}<button type="button" disabled={busy} onClick={() => setBannerMedia((current) => current.filter((_, mediaIndex) => mediaIndex !== index))}>Remove</button></div>)}</div></>}</div>
                 <label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label>
                 <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button type="button" className="button-secondary" onClick={(event) => {
@@ -722,7 +730,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                     const titleEn = String(formData.get("titleEn") ?? "").trim();
                     const subtitleEn = String(formData.get("subtitleEn") ?? "").trim();
                     if (!titleEn || !subtitleEn) { setError("Enter title and subtitle before preview."); return; }
-                    if (!image) { setError("Upload a banner image or video before preview."); return; }
+                    if (!bannerMedia.length) { setError("Upload a banner image or video before preview."); return; }
                     const previewWindow = window.open("", "_blank", "noopener,noreferrer,width=1100,height=700");
                     if (!previewWindow) { setError("Allow pop-ups to view the banner preview."); return; }
                     const buttonTextEn = String(formData.get("buttonTextEn") ?? "").trim() || "Shop Now";
@@ -732,10 +740,11 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                     const safeTitle = escapeHtml(titleEn);
                     const safeSubtitle = escapeHtml(subtitleEn);
                     const safeButton = escapeHtml(buttonTextEn);
-                    const safeImage = image.replace(/"/g, "&quot;");
+                    const previewUrl = bannerMedia[0];
+                    const safeImage = previewUrl.replace(/"/g, "&quot;");
                     const safeLink = link.replace(/</g, "&lt;");
                     const safeBg = bgColor.replace(/["<>]/g, "");
-                    const previewMedia = isVideoMediaUrl(image)
+                    const previewMedia = isVideoMediaUrl(previewUrl)
                       ? `<video src="${safeImage}" aria-label="${safeTitle}" controls muted playsinline preload="metadata"></video>`
                       : `<img src="${safeImage}" alt="${safeTitle}"/>`;
                     previewWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Banner Preview</title><style>body{margin:0;font-family:system-ui,sans-serif;background:${safeBg}}.wrap{position:relative;max-width:1200px;margin:0 auto}img,video{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;background:${safeBg}}.overlay{position:absolute;inset:0;display:flex;align-items:flex-end;padding:28px;background:linear-gradient(90deg,rgba(2,6,23,.72),rgba(2,6,23,0) 70%);color:#fff}h2{margin:0;font-size:34px}p{margin:8px 0 0;max-width:520px}.btn{display:inline-block;margin-top:14px;padding:12px 18px;border-radius:4px;background:#c5a059;color:#fff;font-weight:700;text-decoration:none}.meta{padding:12px 16px;color:#d7e3ea;font-size:13px;background:#071b2b}</style></head><body><div class="wrap">${previewMedia}<div class="overlay"><div><h2>${safeTitle}</h2><p>${safeSubtitle}</p>${link ? `<a class="btn" href="#">${safeButton}</a>` : `<span class="btn">${safeButton}</span>`}</div></div></div><div class="meta">Preview only (not published). Background: ${safeBg} · Destination: ${safeLink || "none / non-clickable"}</div></body></html>`);
@@ -790,7 +799,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                   </div>)}
                 </div>}
                 {user?.role !== "vendor" && <div className="field"><label>Vendor (optional)</label><select name="vendor" defaultValue=""><option value="">Store product</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.email}</option>)}</select></div>}
-                <div className="field wide"><label>Product images (up to 12)</label><ImageUploadSettings idPrefix="dashboard-product-images" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/*" multiple onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
+                <div className="field wide"><label>Product images (up to 12)</label><small className="subtle">Product pictures are automatically resized and compressed before upload; you can adjust the defaults below.</small><ImageUploadSettings idPrefix="dashboard-product-images" value={productImageOptimizationSettings} onChange={setProductImageOptimizationSettings} disabled={busy} /><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input type="file" accept="image/*" multiple onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
                 {user?.role !== "vendor" && <><label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label><label className="admin-check"><input type="checkbox" name="featured" /> Featured</label></>}
               </>}
               {tab === "Admin users" && <>
@@ -803,7 +812,10 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
               </>}
               <button className="button-primary wide" disabled={busy || (tab === "My products" && user?.role === "vendor" && !canAddVendorProduct)}>{busy ? "Saving…" : tab === "Admin users" ? "Create sub-admin" : tab === "Delivery staff" ? "Create delivery staff account" : `Add ${tab === "My products" ? "product" : tab.slice(0, -1)}`}</button>
             </form>}
-            <div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div>
+            {tab === "Offers" ? <OfferManager legacyContent={items.length > 0
+              ? <details className="legacy-offer-manager"><summary>Existing featured offer cards</summary><p className="subtle">These older single-card offers are kept separate from the new category menus.</p><div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div></details>
+              : null} />
+              : <div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div>}
           </>}
       </section>
     </div>
@@ -1061,6 +1073,44 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
   const [, setDefaultDeliveryCharge] = useState(60);
   const [notificationProviders, setNotificationProviders] = useState<{ emailConfigured: boolean; smsConfigured: boolean } | null>(null);
 
+  function deleteCategory(item: Item) {
+    if (!window.confirm(`Permanently delete "${localizedName(item)}"? This only works if it has no products or sub-categories.`)) return;
+    void update(`/api/categories/${item._id}`, "DELETE", { action: "delete" });
+  }
+
+  function reassignAndDeleteCategory(item: Item) {
+    const targets = categories.filter((category) =>
+      category._id !== item._id && category.active !== false && category.archived !== true,
+    );
+    if (targets.length === 0) {
+      setError("Create or activate another category before reassigning products.");
+      return;
+    }
+
+    const choices = targets.map((category, index) => `${index + 1}. ${category.name.en} (${category._id})`).join("\n");
+    const selection = window.prompt(`Choose a replacement category by number:\n${choices}`);
+    if (selection === null) return;
+    const target = targets[Number(selection) - 1];
+    if (!target) {
+      setError("Enter the number of an active replacement category.");
+      return;
+    }
+
+    const parentId = typeof item.parentCategory === "string" ? item.parentCategory : null;
+    const parent = categories.find((category) =>
+      category._id === parentId && category.active !== false && category.archived !== true,
+    );
+    const subcategoryTarget = parent?._id ?? null;
+    const subcategoryDestination = parent ? `under "${parent.name.en}"` : "at the top level";
+    if (!window.confirm(`Move this category's products to "${target.name.en}", move its sub-categories ${subcategoryDestination}, and permanently delete it?`)) return;
+
+    void update(`/api/categories/${item._id}`, "DELETE", {
+      action: "reassign",
+      reassignTo: target._id,
+      reassignSubcategoriesTo: subcategoryTarget,
+    });
+  }
+
   useEffect(() => {
     if (!["Bookings", "Customer Orders", "My bookings"].includes(tab) || !can("manage_bookings")) return;
     let active = true;
@@ -1113,25 +1163,26 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         <h2 style={{ margin: 0, fontSize: 16 }}>
           {tab === "Offers" ? "নতুন অফার যোগ করুন / Add New Offer" : "নতুন ঘোষণা যোগ করুন / Add New Announcement"}
         </h2>
+        {tab === "Announcements" && <p className="subtle">এখানে যোগ করা সক্রিয় লেখাগুলোই শুধু উপরের চলমান বারে দেখা যাবে। অফার, ব্যানার ও অন্য কনটেন্ট আলাদা থাকবে। / Only active messages added here appear in the top scrolling bar. Offers, banners, and other content stay separate.</p>}
         <div className="simple-content-form">
           <div>
-            <label className="form-label" htmlFor="offer-title-en">শিরোনাম (ইংরেজি) / Title (English)</label>
+            <label className="form-label" htmlFor="offer-title-en">{tab === "Announcements" ? "উপরের চলমান বারের লেখা (ইংরেজি) / Scrolling bar text (English)" : "শিরোনাম (ইংরেজি) / Title (English)"}</label>
             <input
               id="offer-title-en"
               className="form-input"
               value={newOffer.title.en}
               onChange={(e) => setNewOffer({ ...newOffer, title: { ...newOffer.title, en: e.target.value } })}
-              placeholder="e.g. Today's Offer"
+              placeholder={tab === "Announcements" ? "e.g. Eid special offer — shop now" : "e.g. Today's Offer"}
             />
           </div>
           <div>
-            <label className="form-label" htmlFor="offer-title-bn">শিরোনাম (বাংলা) / Title (Bangla)</label>
+            <label className="form-label" htmlFor="offer-title-bn">{tab === "Announcements" ? "উপরের চলমান বারের লেখা (বাংলা) / Scrolling bar text (Bangla)" : "শিরোনাম (বাংলা) / Title (Bangla)"}</label>
             <input
               id="offer-title-bn"
               className="form-input"
               value={newOffer.title.bn}
               onChange={(e) => setNewOffer({ ...newOffer, title: { ...newOffer.title, bn: e.target.value } })}
-              placeholder="যেমন: আজকের অফার"
+              placeholder={tab === "Announcements" ? "যেমন: ঈদ উপলক্ষে বিশেষ অফার" : "যেমন: আজকের অফার"}
             />
           </div>
           {tab === "Offers" && (
@@ -1168,7 +1219,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               placeholder="/products?discounted=true"
             />
           </div>
-          <div>
+          {tab === "Offers" && <div>
             <label className="form-label" htmlFor="offer-image">ছবির URL (Cloudinary) / Image URL (Cloudinary)</label>
             <input
               id="offer-image"
@@ -1177,7 +1228,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               onChange={(e) => setNewOffer({ ...newOffer, image: e.target.value })}
               placeholder="ছবির URL দিন / Enter image URL"
             />
-          </div>
+          </div>}
           <div>
             <label className="form-label" htmlFor="offer-order">সাজানোর ক্রম / Sort Order</label>
             <input
@@ -1262,7 +1313,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       onClose={() => setEditingProduct(null)}
       onSave={(body) => update(`/api/products/${editingProduct._id}`, "PATCH", body)}
     />}
-    <table className="data-table"><thead><tr><th>Name</th>{tab === "Offers" && <><th>Subtitle</th><th>Link</th><th>Order</th></>}{tab === "Announcements" && <><th>Link</th><th>Order</th></>}{(tab === "Products" || tab === "My products" || tab === "Featured products") && <><th>Category / options</th><th>Price</th><th>Featured</th></>}<th>Status</th>{tab === "Products" && <th>Approval</th>}<th>Actions</th></tr></thead><tbody>{items.map((item) => {
+    <table className="data-table"><thead><tr><th>{tab === "Announcements" ? "Scrolling bar message" : "Name"}</th>{tab === "Offers" && <><th>Subtitle</th><th>Link</th><th>Order</th></>}{tab === "Announcements" && <><th>Link</th><th>Order</th></>}{(tab === "Products" || tab === "My products" || tab === "Featured products") && <><th>Category / options</th><th>Price</th><th>Featured</th></>}<th>Status</th>{tab === "Products" && <th>Approval</th>}<th>Actions</th></tr></thead><tbody>{items.map((item) => {
       const variants = item.variants ?? [];
       const effectivePrice = item.discountPrice ?? item.price;
       const categoryName = typeof item.category === "object" && item.category !== null ? item.category.name?.en : "";
@@ -1319,8 +1370,6 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (variantTemplate === null) return;
         const isFeatured = window.prompt("Show in homepage category strip? (yes/no)", item.isFeatured ? "yes" : "no");
         if (isFeatured === null) return;
-        const image = window.prompt("Cloudinary image/icon URL (leave blank to remove)", item.image ?? "");
-        if (image === null) return;
         const attributeDefinitionsJson = window.prompt("Dynamic attribute definitions JSON (leave as is; use [] to remove)", JSON.stringify(item.attributeDefinitions ?? [], null, 2));
         if (attributeDefinitionsJson === null) return;
         let attributeDefinitions: CategoryAttributeDefinition[] | undefined;
@@ -1340,7 +1389,6 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
           variantTemplate: variantTemplate.trim(),
           order: Number(order),
           isFeatured: /^y(es)?|true|1$/i.test(isFeatured.trim()),
-          image: image.trim(),
           ...(attributeDefinitions ? { attributeDefinitions } : {}),
         });
       } else if (tab === "Banners") {
@@ -1369,17 +1417,15 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (startDate === null) return;
         const endDate = window.prompt("End date (optional, ISO or YYYY-MM-DDTHH:mm; leave blank to clear)", String(item.endDate ?? ""));
         if (endDate === null) return;
-        const image = window.prompt("Cloudinary image or video URL", String(item.image ?? ""));
-        if (image !== null) void update(`${endpoint}/${item._id}`, "PATCH", {
+        void update(`${endpoint}/${item._id}`, "PATCH", {
           title: { en, bn },
           subtitle: { en: subtitleEn, bn: subtitleBn },
-          buttonText: buttonEn.trim() ? { en: buttonEn.trim(), bn: buttonBn.trim() } : { en: "", bn: "" },
+          buttonText: buttonEn.trim() || buttonBn.trim() ? { en: buttonEn.trim(), bn: buttonBn.trim() } : { en: "", bn: "" },
           bgColor: bgColor.trim() || undefined,
           link: link.trim(),
           order: Number(order),
           startDate: startDate.trim() || undefined,
           endDate: endDate.trim() || undefined,
-          ...(image.trim() ? { image: image.trim() } : {}),
         });
       } else if (tab === "Offers") {
         const offerTitle = item.title as { en?: string; bn?: string };
@@ -1400,9 +1446,9 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (image !== null) void update(`${endpoint}/${item._id}`, "PATCH", { title: { en, bn }, subtitle: { en: subtitleEn, bn: subtitleBn }, link, order: Number(order), ...(image.trim() ? { image: image.trim() } : {}) });
       } else if (tab === "Announcements") {
         const annTitle = item.title as { en?: string; bn?: string };
-        const en = window.prompt("Announcement title in English", annTitle?.en ?? "");
+        const en = window.prompt("Scrolling bar message in English", annTitle?.en ?? "");
         if (en === null) return;
-        const bn = window.prompt("Announcement title in Bangla", annTitle?.bn ?? "");
+        const bn = window.prompt("Scrolling bar message in Bangla", annTitle?.bn ?? "");
         if (bn === null) return;
         const link = window.prompt("Destination link (relative path or HTTPS URL)", item.link ?? "/products");
         if (link === null) return;
@@ -1413,22 +1459,20 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         setEditingProduct(item);
       }
     }}>Edit</button>}
+    {tab === "Categories" && <CategoryImageUploader item={item} update={update} setError={setError} />}
+    {tab === "Banners" && <BannerMediaUploader item={item} update={update} setError={setError} setNotice={setNotice} />}
     {tab === "Categories" && item.archived === true && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { archived: false, active: true })}>Restore</button>}
     {tab === "Categories" && item.archived !== true && <button className="inline-button" onClick={() => {
       const reason = window.prompt("Archive reason (optional)", "");
       if (reason !== null && window.confirm("Archive this category? Existing products and sub-categories will be preserved.")) void update(`${endpoint}/${item._id}`, "DELETE", { action: "archive", reason: reason.trim() });
     }}>Archive</button>}
     {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
-    {tab === "Categories" && <button className="inline-button" onClick={() => {
-      if (window.confirm("Delete/reassign category? Existing products must be reassigned; choose OK to enter a replacement category ID.")) {
-        const reassignTo = window.prompt("Replacement category ID");
-        if (reassignTo) void update(`${endpoint}/${item._id}`, "DELETE", { action: "reassign", reassignTo: reassignTo.trim(), reassignSubcategoriesTo: null });
-      }
-    }}>Delete / reassign</button>}
-    {tab !== "Categories" && tab !== "Featured products" && <button className="inline-button" onClick={() => {
-      const prompt = tab === "Products" || tab === "My products" ? "Move this product to the Product Recycle Bin? An admin can restore it." : "Delete this item?";
+    {tab === "Categories" && <><button className="inline-button" onClick={() => deleteCategory(item)}>Delete</button><button className="inline-button" onClick={() => reassignAndDeleteCategory(item)}>Reassign &amp; delete</button></>}
+    {tab !== "Categories" && (tab !== "Featured products" || can("manage_products")) && <button className="inline-button" title={tab === "Products" || tab === "My products" || tab === "Featured products" ? "Moves the product to the recycle bin; it can be restored." : undefined} onClick={() => {
+      const isProduct = tab === "Products" || tab === "My products" || tab === "Featured products";
+      const prompt = isProduct ? "Move this product to the Product Recycle Bin? An admin can restore it." : "Delete this item?";
       if (window.confirm(prompt)) void update(`${endpoint}/${item._id}`, "DELETE");
-    }}>{tab === "Products" || tab === "My products" ? "Move to recycle bin" : "Delete"}</button>}
+    }}>Delete</button>}
     </td></tr>;
     })}</tbody></table></>;
   }
@@ -1546,6 +1590,142 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
     if (value !== null) void update(`/api/admin/users/${item._id}`, "PATCH", { permissions: value.split(",").map((permission) => permission.trim()).filter(Boolean) });
   }}>Edit permissions</button><button className="inline-button" onClick={() => void update(`/api/admin/users/${item._id}`, "PATCH", { status: item.status === "active" ? "inactive" : "active" })}>{item.status === "active" ? "Deactivate" : "Activate"}</button><button className="inline-button" disabled={String(item._id) === userId} onClick={() => { if (window.confirm("Delete this sub-admin permanently?")) void update(`/api/admin/users/${item._id}`, "DELETE").then((failure) => { if (!failure) setNotice("Sub-admin deleted."); }); }}>Delete</button></td></tr>)}</tbody></table>;
   return items.length ? <pre>{JSON.stringify(items, null, 2)}</pre> : <p className="subtle">Nothing to show yet.</p>;
+}
+
+function CategoryImageUploader({ item, update, setError }: {
+  item: Item;
+  update: (url: string, method: "PATCH" | "DELETE" | "POST", body?: unknown) => Promise<string | null>;
+  setError: (message: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+
+  async function uploadImage(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    if ((file.type && !file.type.startsWith("image/")) || file.size > 10 * 1024 * 1024) {
+      setError(file.size > 10 * 1024 * 1024 ? "Each image must be smaller than 10 MB." : "Choose an image file.");
+      input.value = "";
+      return;
+    }
+
+    setUploading(true);
+    setError("");
+    try {
+      const image = await uploadToCloudinary(file);
+      await update(`/api/categories/${item._id}`, "PATCH", { image });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Image upload failed.");
+    } finally {
+      setUploading(false);
+      input.value = "";
+    }
+  }
+
+  return <>
+    <input
+      ref={inputRef}
+      type="file"
+      accept="image/*"
+      hidden
+      disabled={uploading}
+      onChange={(event) => void uploadImage(event)}
+    />
+    <button
+      type="button"
+      className="inline-button"
+      disabled={uploading}
+      onClick={() => inputRef.current?.click()}
+    >
+      {uploading ? "Uploading image…" : item.image ? "Change image" : "Add image"}
+    </button>
+  </>;
+}
+
+function BannerMediaUploader({ item, update, setError, setNotice }: {
+  item: Item;
+  update: (url: string, method: "PATCH" | "DELETE" | "POST", body?: unknown) => Promise<string | null>;
+  setError: (message: string) => void;
+  setNotice: (message: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const media = item.media?.length ? item.media : item.image ? [item.image] : [];
+
+  async function uploadMedia(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const files = Array.from(input.files ?? []);
+    if (!files.length) return;
+    if (media.length + files.length > 12) {
+      setError(`A banner can contain up to 12 images/videos. ${media.length} already added.`);
+      input.value = "";
+      return;
+    }
+    const supportedTypes = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
+    if (files.some((file) => !supportedTypes.includes(file.type))) {
+      setError("Choose JPG, PNG, WebP, MP4, or WebM files.");
+      input.value = "";
+      return;
+    }
+    const oversized = files.find((file) => file.size > (file.type.startsWith("video/") ? 50 : 10) * 1024 * 1024);
+    if (oversized) {
+      setError(oversized.type.startsWith("video/") ? "Each video must be smaller than 50 MB." : "Each image must be smaller than 10 MB.");
+      input.value = "";
+      return;
+    }
+
+    setUploading(true);
+    setError("");
+    try {
+      const results = await Promise.allSettled(files.map((file) => uploadToCloudinary(file, "banner-media")));
+      const urls = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      if (urls.length) {
+        const nextMedia = [...media, ...urls];
+        const failure = await update(`/api/banners/${item._id}`, "PATCH", { media: nextMedia, image: nextMedia[0] });
+        if (!failure) setNotice(`${urls.length} banner media file(s) added.`);
+      }
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (failed) setError(failed.reason instanceof Error ? failed.reason.message : `${urls.length} media file(s) uploaded, but another file failed.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Banner media upload failed.");
+    } finally {
+      setUploading(false);
+      input.value = "";
+    }
+  }
+
+  async function removeMedia(index: number) {
+    if (media.length <= 1) {
+      setError("A banner must keep at least one image or video.");
+      return;
+    }
+    const nextMedia = media.filter((_, position) => position !== index);
+    const failure = await update(`/api/banners/${item._id}`, "PATCH", { media: nextMedia, image: nextMedia[0] });
+    if (!failure) setNotice("Banner media removed.");
+  }
+
+  return <div className="banner-media-manager">
+    <input
+      ref={inputRef}
+      type="file"
+      accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+      multiple
+      hidden
+      disabled={uploading || media.length >= 12}
+      onChange={(event) => void uploadMedia(event)}
+    />
+    <button type="button" className="inline-button" disabled={uploading || media.length >= 12} onClick={() => inputRef.current?.click()}>
+      {uploading ? "Uploading…" : "Add image/video"}
+    </button>
+    <small className="admin-product-unit">{media.length}/12 media files</small>
+    <div className="banner-media-thumbnails">{media.map((url, index) => <div className="banner-media-thumbnail" key={`${url}-${index}`}>
+      {isVideoMediaUrl(url)
+        ? <video src={url} aria-label={`Banner video ${index + 1}`} muted playsInline preload="metadata" />
+        : <Image src={url} alt={`Banner image ${index + 1}`} width={72} height={56} unoptimized />}
+      <button type="button" className="inline-button" disabled={uploading || media.length <= 1} onClick={() => void removeMedia(index)} title={media.length <= 1 ? "A banner must keep at least one media file" : "Remove this media"}>Remove</button>
+    </div>)}</div>
+  </div>;
 }
 
 function localizedName(item: Item) {
@@ -1889,6 +2069,7 @@ function ShippingPaymentSettings() {
       const dJson = await dRes.json().catch(() => ({} as { error?: string }));
       const pJson = await pRes.json().catch(() => ({} as { error?: string }));
       if (!dRes.ok) throw new Error(dJson.error || "Could not save delivery settings");
+      window.dispatchEvent(new Event("eshop:delivery-settings-changed"));
       if (!pRes.ok) throw new Error(pJson.error || "Could not save payment settings");
       setNotice("Shipping & payment settings saved.");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save settings"); }

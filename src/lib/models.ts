@@ -375,6 +375,7 @@ const colourSchema = new Schema({
 
 const bannerSchema = new Schema({
   image: { type: String, required: true },
+  media: { type: [String], default: [] },
   title: { type: localized, required: true },
   subtitle: { type: localized, required: true },
   buttonText: {
@@ -651,6 +652,31 @@ const offerSchema = new Schema({
 }, { timestamps: true });
 
 export const Offer = models.Offer || model("Offer", offerSchema);
+
+const offerProductSchema = new Schema({
+  title: { type: optionalOfferText, required: true },
+  media: { type: [String], default: [] },
+  link: { type: String, default: "/products" },
+  active: { type: Boolean, default: true },
+  order: { type: Number, default: 0 },
+}, { timestamps: true });
+
+type OfferCategoryRecord = {
+  name: { en: string; bn: string };
+  products: { title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }[];
+  active: boolean;
+  order: number;
+};
+
+const offerCategorySchema = new Schema({
+  name: { type: optionalOfferText, required: true },
+  products: { type: [offerProductSchema], default: [] },
+  active: { type: Boolean, default: true, index: true },
+  order: { type: Number, default: 0 },
+}, { timestamps: true });
+
+export const OfferCategory: Model<OfferCategoryRecord> = (models.OfferCategory as Model<OfferCategoryRecord> | undefined)
+  || model<OfferCategoryRecord>("OfferCategory", offerCategorySchema);
 
 const announcementSchema = new Schema({
   title: { type: localized, required: true },

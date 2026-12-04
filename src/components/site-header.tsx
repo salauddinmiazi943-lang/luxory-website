@@ -9,9 +9,15 @@ import { useStore } from "@/components/store-context";
 import { PUBLIC_SITE_CONFIG } from "@/config/site";
 
 type ProductSuggestion = { slug: string; title: { en: string; bn?: string } };
+type DeliveryPromotion = {
+  deliveryChargeEnabled: boolean;
+  freeDeliveryEnabled: boolean;
+  freeDeliveryThreshold: number;
+};
 
 export function SiteHeader() {
   const { t, locale, setLocale, cart } = useStore();
+  const [deliveryPromotion, setDeliveryPromotion] = useState<DeliveryPromotion | null>(null);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<ProductSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
@@ -19,6 +25,52 @@ export function SiteHeader() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    const loadDeliveryPromotion = async () => {
+      try {
+        const response = await fetch("/api/checkout/config", { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load delivery promotion settings");
+        const result = await response.json() as { delivery?: Partial<DeliveryPromotion> };
+        const delivery = result.delivery;
+        if (
+          typeof delivery?.deliveryChargeEnabled !== "boolean"
+          || typeof delivery.freeDeliveryEnabled !== "boolean"
+          || typeof delivery.freeDeliveryThreshold !== "number"
+          || !Number.isFinite(delivery.freeDeliveryThreshold)
+        ) {
+          throw new Error("Delivery promotion settings are invalid");
+        }
+        if (active) {
+          setDeliveryPromotion({
+            deliveryChargeEnabled: delivery.deliveryChargeEnabled,
+            freeDeliveryEnabled: delivery.freeDeliveryEnabled,
+            freeDeliveryThreshold: delivery.freeDeliveryThreshold,
+          });
+        }
+      } catch (reason) {
+        if (active) {
+          setDeliveryPromotion(null);
+          console.error("Could not load delivery promotion settings.", reason);
+        }
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void loadDeliveryPromotion();
+    };
+
+    void loadDeliveryPromotion();
+    window.addEventListener("eshop:delivery-settings-changed", loadDeliveryPromotion);
+    window.addEventListener("focus", loadDeliveryPromotion);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      window.removeEventListener("eshop:delivery-settings-changed", loadDeliveryPromotion);
+      window.removeEventListener("focus", loadDeliveryPromotion);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     const search = query.trim();
@@ -53,9 +105,19 @@ export function SiteHeader() {
     setSearchOpen(false);
     router.push(`/products${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`);
   };
+  const deliveryPromotionText = deliveryPromotion
+    ? !deliveryPromotion.deliveryChargeEnabled || (deliveryPromotion.freeDeliveryEnabled && deliveryPromotion.freeDeliveryThreshold === 0)
+      ? t("freeShippingAllOrders")
+      : deliveryPromotion.freeDeliveryEnabled
+        ? t("freeShippingAboveThreshold").replace(
+          "{amount}",
+          new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(deliveryPromotion.freeDeliveryThreshold),
+        )
+        : ""
+    : "";
   return (
     <header className="site-header">
-      <div className="topline"><div className="wrap top-line-inner"><span>{t("topline")}</span><div className="top-links"><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl}>{t("contact")}</Link><button onClick={() => setLocale(locale === "en" ? "bn" : "en")}>{locale === "en" ? "বাংলা" : "English"}</button></div></div></div>
+      <div className="topline"><div className="wrap top-line-inner">{deliveryPromotionText && <span>{deliveryPromotionText}</span>}<div className="top-links"><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl}>{t("contact")}</Link><button onClick={() => setLocale(locale === "en" ? "bn" : "en")}>{locale === "en" ? "বাংলা" : "English"}</button></div></div></div>
       <div className="wrap main-header">
         <button aria-label="Toggle navigation" className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
         <Link className="brand" href="/" aria-label="Luxora Global Trade">

@@ -17,8 +17,11 @@ type Props = {
   swipeThreshold?: number;
 };
 
-const pick = (value: { en?: string; bn?: string } | undefined, locale: Locale) =>
-  (locale === "bn" ? value?.bn : value?.en) || value?.en || "";
+const pick = (value: { en?: string; bn?: string } | undefined, locale: Locale) => {
+  const selected = value?.[locale]?.trim() ?? "";
+  if (locale === "bn" && selected && selected === value?.en?.trim()) return "";
+  return selected;
+};
 
 export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transitionMs = 800, swipeThreshold = 45 }: Props) {
   const [index, setIndex] = useState(0);
@@ -99,7 +102,7 @@ export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transiti
             <Link
               key={slide.id}
               href={slide.categoryUrl}
-              className={`hero-slide${active ? " is-active" : ""}`}
+              className={`hero-slide${active ? " is-active" : ""}${paused || !visible ? " is-paused" : ""}`}
               aria-hidden={!active}
               tabIndex={active ? 0 : -1}
               draggable={false}

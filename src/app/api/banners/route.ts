@@ -2,7 +2,7 @@ import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Banner } from "@/lib/models";
 import { requirePermission } from "@/lib/auth";
-import { apiError, cloudinaryUrl, readJson, safeLink, translated } from "@/lib/http";
+import { apiError, cloudinaryUrl, readJson, safeLink } from "@/lib/http";
 
 const localized = z.object({ en: z.string().trim().min(1).max(500), bn: z.string().trim().max(500).optional() });
 const optionalLocalized = z.object({ en: z.string().trim().max(120).optional(), bn: z.string().trim().max(120).optional() }).optional();
@@ -34,7 +34,23 @@ const optionalBgColor = z.preprocess((value) => {
   if (value === "" || value == null) return undefined;
   return typeof value === "string" ? value.trim() : value;
 }, z.string().max(120).optional());
-const schema = (requestOrigin: string) => z.object({ image: cloudinaryUrl(), title: localized, subtitle: localized, buttonText: optionalLocalized, bgColor: optionalBgColor, link: optionalBannerLink(requestOrigin).default(""), order: z.number().int().default(0), active: z.boolean().default(true), startDate: optionalScheduleDate, endDate: optionalScheduleDate });
+const schema = (requestOrigin: string) => z.object({
+  image: cloudinaryUrl().optional(),
+  media: z.array(cloudinaryUrl()).max(12).optional(),
+  title: localized,
+  subtitle: localized,
+  buttonText: optionalLocalized,
+  bgColor: optionalBgColor,
+  link: optionalBannerLink(requestOrigin).default(""),
+  order: z.number().int().default(0),
+  active: z.boolean().default(true),
+  startDate: optionalScheduleDate,
+  endDate: optionalScheduleDate,
+}).superRefine((banner, context) => {
+  if (!banner.image && !banner.media?.length) {
+    context.addIssue({ code: "custom", path: ["media"], message: "Upload at least one banner image or video" });
+  }
+});
 
 export async function GET(request: Request) {
   try {
@@ -69,12 +85,18 @@ export async function POST(request: Request) {
       return Response.json({ error: "End date must be on or after start date" }, { status: 400 });
     }
     await connectDb();
-    const buttonText = parsed.data.buttonText?.en?.trim() ? { en: parsed.data.buttonText.en.trim(), bn: (parsed.data.buttonText.bn ?? "").trim() } : undefined;
+    const enteredButtonText = parsed.data.buttonText;
+    const buttonText = enteredButtonText && (enteredButtonText.en?.trim() || enteredButtonText.bn?.trim())
+      ? { en: enteredButtonText.en?.trim() ?? "", bn: enteredButtonText.bn?.trim() ?? "" }
+      : undefined;
+    const media = parsed.data.media?.length ? parsed.data.media : parsed.data.image ? [parsed.data.image] : [];
     const item = await Banner.create({
       ...parsed.data,
+      image: media[0],
+      media,
       ...(buttonText ? { buttonText } : {}),
-      title: await translated(parsed.data.title),
-      subtitle: await translated(parsed.data.subtitle),
+      title: { en: parsed.data.title.en, bn: parsed.data.title.bn ?? "" },
+      subtitle: { en: parsed.data.subtitle.en, bn: parsed.data.subtitle.bn ?? "" },
     });
     return Response.json({ item }, { status: 201 });
   } catch (error) {

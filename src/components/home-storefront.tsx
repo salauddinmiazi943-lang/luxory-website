@@ -8,11 +8,12 @@ import { useStore } from "@/components/store-context";
 import { ProductSection } from "@/components/product-section";
 import { HomeCategorySections } from "@/components/home-category-sections";
 import { HeroSlider } from "@/components/hero-slider";
+import { OfferCategoriesSection } from "@/components/offer-categories-section";
 import { HERO_AUTOPLAY_MS, HERO_TRANSITION_MS, type HeroSlide } from "@/config/banners";
 import type { HomepageContent } from "@/lib/homepage-content";
 import { isVideoMediaUrl } from "@/lib/media";
 
-type Banner = { _id: string; image: string; title: { en: string; bn?: string }; subtitle: { en: string; bn?: string }; buttonText?: { en?: string; bn?: string }; link?: string; bgColor?: string };
+type Banner = { _id: string; image: string; media?: string[]; title: { en: string; bn?: string }; subtitle: { en: string; bn?: string }; buttonText?: { en?: string; bn?: string }; link?: string; bgColor?: string };
 type Category = { _id: string; slug: string; name: { en: string; bn?: string }; image?: string; isActive?: boolean; order?: number };
 type Offer = { _id: string; title?: { en?: string; bn?: string }; subtitle?: { en?: string; bn?: string }; image?: string; link?: string };
 const promotionIcons = [Truck, Sparkles, Gift];
@@ -76,19 +77,20 @@ export function HomeStorefront() {
   const remaining = now !== null && Number.isFinite(endTime) ? Math.max(0, endTime - now) : 0;
   const campaignVisible = Boolean(homepageContent.campaign)
     && !(campaignEndDate && now !== null && Number.isFinite(endTime) && endTime <= now);
-  const managed: HeroSlide[] = banners.map((banner) => {
-    const title = banner.title?.[locale] || banner.title?.en || "";
-    return {
-      id: banner._id,
-      desktopImage: banner.image,
-      mobileImage: banner.image,
-      mediaType: isVideoMediaUrl(banner.image) ? "video" : "image",
-      alt: title || "Store banner",
+  const managed: HeroSlide[] = banners.flatMap((banner) => {
+    const title = banner.title?.[locale] || "";
+    const media = banner.media?.length ? banner.media : [banner.image];
+    return media.map((src, index) => ({
+      id: `${banner._id}-${index}`,
+      desktopImage: src,
+      mobileImage: src,
+      mediaType: isVideoMediaUrl(src) ? "video" : "image",
+      alt: title || (locale === "bn" ? "স্টোর ব্যানার" : "Store banner"),
       categoryUrl: banner.link?.trim() ? banner.link : "/products",
       title: banner.title,
       subtitle: banner.subtitle,
       buttonText: banner.buttonText,
-    };
+    }));
   });
   const slides = managed;
   const visibleOffers = offers.filter((offer) =>
@@ -111,6 +113,7 @@ export function HomeStorefront() {
         goTo: (index) => `${t("goToSlide")} ${index}`,
       }}
     />
+    <OfferCategoriesSection />
     {storeError && <p className="wrap catalog-notice" role="status">{t("catalogUnavailable")}</p>}
     {contentError && <p className="wrap catalog-notice" role="status">{t("homepageContentUnavailable")}</p>}
     {offersError && <p className="wrap catalog-notice" role="status">{locale === "bn" ? "অফার লোড করা যায়নি।" : "Offers could not be loaded."}</p>}

@@ -210,8 +210,10 @@ export async function DELETE(request: Request, { params }: Context) {
     const remainingProductCount = await Product.countDocuments({ category: id });
     const remainingSubcategoryCount = await Category.countDocuments({ parentCategory: id });
     if (parsed.data.action === "delete" && (remainingProductCount > 0 || remainingSubcategoryCount > 0)) {
+      const productLabel = remainingProductCount === 1 ? "product" : "products";
+      const subcategoryLabel = remainingSubcategoryCount === 1 ? "sub-category" : "sub-categories";
       return Response.json({
-        error: "This category is still used by products or sub-categories.",
+        error: `Cannot delete this category: ${remainingProductCount} ${productLabel} and ${remainingSubcategoryCount} ${subcategoryLabel} still use it. Reassign them or archive the category.`,
         productCount: remainingProductCount,
         subcategoryCount: remainingSubcategoryCount,
       }, { status: 409 });

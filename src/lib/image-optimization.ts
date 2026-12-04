@@ -15,6 +15,12 @@ export const DEFAULT_IMAGE_OPTIMIZATION_SETTINGS: ImageOptimizationSettings = {
   targetKilobytes: "",
 };
 
+export const DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS: ImageOptimizationSettings = {
+  maxWidth: "1600",
+  maxHeight: "1600",
+  targetKilobytes: "500",
+};
+
 function readPositiveNumber(value: string) {
   if (!value.trim()) return { value: undefined, error: false };
   const parsed = Number(value);
