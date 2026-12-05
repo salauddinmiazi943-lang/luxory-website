@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { ContactMessage } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const patchSchema = z.object({ read: z.boolean() });
@@ -12,7 +12,7 @@ function isObjectId(value: string) {
 }
 
 export async function PATCH(request: Request, { params }: Context) {
-  const access = await requirePermission("view_messages");
+  const access = await requireAdminPermission("messages.edit");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, patchSchema);
@@ -29,7 +29,7 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
-  const access = await requirePermission("view_messages");
+  const access = await requireAdminPermission("messages.delete");
   if ("error" in access) return access.error;
   try {
     const { id } = await params;

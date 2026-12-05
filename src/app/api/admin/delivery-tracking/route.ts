@@ -1,10 +1,10 @@
 import { connectDb } from "@/lib/db";
 import { Order, User } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError } from "@/lib/http";
 
 export async function GET() {
-  const access = await requirePermission("manage_bookings");
+  const access = await requireAdminPermission("customer_orders.manage");
   if ("error" in access) return access.error;
   try {
     await connectDb();
@@ -20,6 +20,7 @@ export async function GET() {
       Order.find({
         status: { $in: ["shipped", "failed"] },
         "delivery.assignment.assignedTo": { $exists: true },
+        deletedAt: { $exists: false },
       })
         .select("_id status customerInfo.name customerInfo.address customerInfo.location delivery.assignment delivery.progress")
         .sort({ createdAt: -1 })

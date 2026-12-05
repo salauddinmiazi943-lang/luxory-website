@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PasswordInput } from "@/components/password-input";
 
 type Staff = {
   _id: string;
@@ -34,6 +35,8 @@ type Props = {
   reload: () => void;
   setNotice: (m: string) => void;
   setError: (m: string) => void;
+  canAdd?: boolean;
+  canEdit?: boolean;
 };
 
 type FormState = { employeeId: string; name: string; email: string; phone: string; address: string; password: string };
@@ -44,7 +47,7 @@ function safeJson(text: string) {
   try { return text ? JSON.parse(text) : {}; } catch { return { error: "Server returned an invalid response." }; }
 }
 
-export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Props) {
+export function DeliveryStaffManager({ staff, reload, setNotice, setError, canAdd = true, canEdit = true }: Props) {
   const [orders, setOrders] = useState<OrderItem[]>([]);
 
   useEffect(() => {
@@ -206,10 +209,10 @@ export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Pro
           </select>
           <button type="button" className="ds-btn ds-btn-ghost" onClick={() => setSortDir((d) => d === "asc" ? "desc" : "asc")}>{sortDir === "asc" ? "↑ Asc" : "↓ Desc"}</button>
         </div>
-        <button type="button" className="button-primary" onClick={() => setShowForm((v) => !v)}>{showForm ? "Close form" : "+ New staff"}</button>
+        {canAdd && <button type="button" className="button-primary" onClick={() => setShowForm((v) => !v)}>{showForm ? "Close form" : "+ New staff"}</button>}
       </div>
 
-      {showForm && (
+      {canAdd && showForm && (
         <form className="ds-form" onSubmit={submitCreate}>
           <h3>Register delivery staff</h3>
           <div className="ds-form-grid">
@@ -218,7 +221,7 @@ export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Pro
             <label className="field"><span>Login email</span><input required type="email" maxLength={254} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
             <label className="field"><span>Phone</span><input required type="tel" inputMode="tel" autoComplete="tel" minLength={6} maxLength={30} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
             <label className="field ds-span-2"><span>Address</span><textarea required minLength={5} maxLength={1000} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
-            <label className="field"><span>Initial password (min 10)</span><input required type="password" minLength={10} maxLength={128} autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+            <div className="field"><label htmlFor="delivery-staff-password">Initial password (min 10)</label><PasswordInput id="delivery-staff-password" required minLength={10} maxLength={128} autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
             <label className="field"><span>Account activation</span><select disabled value="active"><option value="active">Active on create</option></select><small className="subtle">Invitation/activation token flow is pending (DB backup/migration required). Current: admin sets initial password securely (bcrypt).</small></label>
           </div>
           <div className="ds-form-actions"><button type="submit" className="button-primary" disabled={busy}>{busy ? "Saving..." : "Create account"}</button></div>
@@ -241,12 +244,12 @@ export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Pro
                   <td><span className={`ds-badge ds-${item.status}`}>{item.status}</span></td>
                   <td className="ds-actions">
                     <button type="button" className="ds-btn" onClick={() => setViewItem(item)}>View</button>
-                    <button type="button" className="ds-btn" onClick={() => openEdit(item)}>Edit</button>
+                    {canEdit && <button type="button" className="ds-btn" onClick={() => openEdit(item)}>Edit</button>}
                     <button type="button" className="ds-btn" onClick={() => setHistoryItem(item)}>History</button>
-                    {item.status !== "active" && <button type="button" className="ds-btn ds-btn-ok" onClick={() => setConfirmAction({ id: item._id, status: "active", label: "Activate" })}>Activate</button>}
-                    {item.status === "active" && <button type="button" className="ds-btn" onClick={() => setConfirmAction({ id: item._id, status: "inactive", label: "Deactivate" })}>Deactivate</button>}
-                    {item.status !== "suspended" && <button type="button" className="ds-btn ds-btn-danger" onClick={() => setConfirmAction({ id: item._id, status: "suspended", label: "Suspend" })}>Suspend</button>}
-                    {item.status === "suspended" && <button type="button" className="ds-btn ds-btn-ok" onClick={() => setConfirmAction({ id: item._id, status: "active", label: "Reactivate" })}>Reactivate</button>}
+                    {canEdit && item.status !== "active" && <button type="button" className="ds-btn ds-btn-ok" onClick={() => setConfirmAction({ id: item._id, status: "active", label: "Activate" })}>Activate</button>}
+                    {canEdit && item.status === "active" && <button type="button" className="ds-btn" onClick={() => setConfirmAction({ id: item._id, status: "inactive", label: "Deactivate" })}>Deactivate</button>}
+                    {canEdit && item.status !== "suspended" && <button type="button" className="ds-btn ds-btn-danger" onClick={() => setConfirmAction({ id: item._id, status: "suspended", label: "Suspend" })}>Suspend</button>}
+                    {canEdit && item.status === "suspended" && <button type="button" className="ds-btn ds-btn-ok" onClick={() => setConfirmAction({ id: item._id, status: "active", label: "Reactivate" })}>Reactivate</button>}
                   </td>
                 </tr>
               );
@@ -264,7 +267,7 @@ export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Pro
         </div>
       </div>
 
-      {confirmAction && (
+      {canEdit && confirmAction && (
         <div className="ds-modal-backdrop" role="dialog" aria-modal="true">
           <div className="ds-modal">
             <h3>{confirmAction.label} account?</h3>
@@ -277,7 +280,7 @@ export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Pro
         </div>
       )}
 
-      {editItem && (
+      {canEdit && editItem && (
         <div className="ds-modal-backdrop" role="dialog" aria-modal="true">
           <form className="ds-modal ds-modal-wide" onSubmit={submitEdit}>
             <h3>Edit profile — {editItem.name}</h3>
@@ -287,7 +290,7 @@ export function DeliveryStaffManager({ staff, reload, setNotice, setError }: Pro
               <label className="field"><span>Email</span><input required type="email" maxLength={254} value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} /></label>
               <label className="field"><span>Phone</span><input required type="tel" inputMode="tel" autoComplete="tel" minLength={6} maxLength={30} value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} /></label>
               <label className="field ds-span-2"><span>Address</span><textarea required minLength={5} maxLength={1000} value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} /></label>
-              <label className="field ds-span-2"><span>Reset password (leave blank to keep current)</span><input type="password" minLength={10} maxLength={128} autoComplete="new-password" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} /><small className="subtle">Password is hashed (bcrypt) on save. Delivery area change UI is pending (DB field not yet added).</small></label>
+              <div className="field ds-span-2"><label htmlFor="delivery-staff-reset-password">Reset password (leave blank to keep current)</label><PasswordInput id="delivery-staff-reset-password" minLength={10} maxLength={128} autoComplete="new-password" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} /><small className="subtle">Password is hashed (bcrypt) on save. Delivery area change UI is pending (DB field not yet added).</small></div>
             </div>
             <div className="ds-modal-actions"><button type="button" className="ds-btn" onClick={() => setEditItem(null)}>Cancel</button><button type="submit" className="button-primary" disabled={busy}>{busy ? "Saving..." : "Save changes"}</button></div>
           </form>

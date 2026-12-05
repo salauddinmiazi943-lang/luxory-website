@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Order } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 import { createDeliveryAuditEntry } from "@/lib/delivery-audit";
 
@@ -16,14 +16,14 @@ const patchSchema = z.object({
 });
 
 function listFilter(status: string, method: string) {
-  const filter: Record<string, unknown> = { paymentMethod: { $in: [...ONLINE_METHODS] } };
+  const filter: Record<string, unknown> = { paymentMethod: { $in: [...ONLINE_METHODS] }, deletedAt: { $exists: false } };
   if (ONLINE_METHODS.includes(method as (typeof ONLINE_METHODS)[number])) filter.paymentMethod = method;
   if (["pending", "verified", "rejected"].includes(status)) filter["payment.status"] = status;
   return filter;
 }
 
 export async function GET(request: Request) {
-  const access = await requirePermission("view_bookings");
+  const access = await requireAdminPermission("bkash_payments.view");
   if ("error" in access) return access.error;
   try {
     const url = new URL(request.url);
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requirePermission("manage_bookings");
+  const access = await requireAdminPermission("bkash_payments.verify");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, patchSchema);
@@ -49,7 +49,7 @@ export async function PATCH(request: Request) {
     const { orderId, action, reason } = parsed.data;
     await connectDb();
 
-    const order = await Order.findOne({ _id: orderId, paymentMethod: { $in: [...ONLINE_METHODS] } });
+    const order = await Order.findOne({ _id: orderId, paymentMethod: { $in: [...ONLINE_METHODS] }, deletedAt: { $exists: false } });
     if (!order) return NextResponse.json({ error: "Manual payment order not found" }, { status: 404 });
     if (!order.payment) return NextResponse.json({ error: "This order has no payment record" }, { status: 409 });
     if (order.payment.status === "verified") return NextResponse.json({ error: "Payment is already verified" }, { status: 409 });

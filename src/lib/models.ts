@@ -1,7 +1,7 @@
 import mongoose, { Schema, models, model } from "mongoose";
 import type { Model, Types } from "mongoose";
 import { productUnits } from "@/lib/product-units";
-import { ADMIN_PERMISSIONS } from "@/lib/permissions";
+import { ADMIN_PERMISSIONS, ADMIN_SECTIONS, type AdminSection } from "@/lib/permissions";
 import { VARIANT_TEMPLATE_KEYS } from "@/lib/variant-templates";
 
 export type AppRole = "super_admin" | "admin" | "vendor" | "delivery_staff" | "customer" | "reseller" | "wholesaler";
@@ -30,7 +30,9 @@ type SavedCustomerAddress = {
 };
 type UserRecord = {
   name: string; email: string; passwordHash: string; employeeId?: string; phone?: string; address?: string; shopName?: string;
-  role: AppRole; permissions: string[]; status: "active" | "inactive" | "suspended" | "pending" | "rejected"; cart?: CartEntry[];
+  role: AppRole; permissions: string[]; adminSections?: AdminSection[]; adminPermissions?: string[];
+  status: "active" | "inactive" | "suspended" | "pending" | "rejected"; cart?: CartEntry[];
+  maxProducts?: number; productsAdded?: number;
   liveLocation?: { latitude: number; longitude: number; updatedAt: Date };
   vendorProductPermissions?: {
     productAddEnabled: boolean;
@@ -89,6 +91,9 @@ type DeliveryAssignmentHistory = DeliveryAssignment & {
 };
 type OrderRecord = {
   customer?: Types.ObjectId;
+  deletedAt?: Date;
+  deletedBy?: Types.ObjectId;
+  deletedByName?: string;
   customerInfo: {
     name: string; phone: string; address: string; notes?: string; email?: string;
     division?: string; district?: string; upazila?: string; area?: string;
@@ -279,6 +284,10 @@ const userSchema = new Schema<UserRecord>({
   shopName: { type: String, trim: true, maxlength: 120 },
   role: { type: String, enum: ["super_admin", "admin", "vendor", "delivery_staff", "customer", "reseller", "wholesaler"], default: "customer", index: true },
   permissions: [{ type: String, enum: [...ADMIN_PERMISSIONS] }],
+  adminSections: { type: [{ type: String, enum: [...ADMIN_SECTIONS] }], default: undefined },
+  adminPermissions: { type: [String], default: undefined },
+  maxProducts: { type: Number, min: 0, max: 100_000 },
+  productsAdded: { type: Number, min: 0, default: 0 },
   status: { type: String, enum: ["active", "inactive", "suspended", "pending", "rejected"], default: "active", index: true },
   vendorProductPermissions: { type: vendorProductPermissionsSchema, default: undefined },
   passwordResetTokenHash: { type: String, select: false, sparse: true, index: true },
@@ -506,6 +515,9 @@ productCommentSchema.index({ product: 1, createdAt: -1 });
 
 const orderSchema = new Schema<OrderRecord>({
   customer: { type: Schema.Types.ObjectId, ref: "User", index: true },
+  deletedAt: { type: Date, index: true },
+  deletedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  deletedByName: { type: String, trim: true, maxlength: 120 },
   customerInfo: {
     name: { type: String, required: true, trim: true, maxlength: 120 },
     phone: { type: String, required: true, trim: true, maxlength: 30 },
@@ -663,7 +675,7 @@ const offerProductSchema = new Schema({
 
 type OfferCategoryRecord = {
   name: { en: string; bn: string };
-  products: { title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }[];
+  products: { _id?: Types.ObjectId; title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }[];
   active: boolean;
   order: number;
 };

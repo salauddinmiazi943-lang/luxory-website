@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Banner } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, safeLink } from "@/lib/http";
 
 const localized = z.object({ en: z.string().trim().min(1).max(500), bn: z.string().trim().max(500).optional() });
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     await connectDb();
     const showAll = new URL(request.url).searchParams.get("all") === "true";
     if (showAll) {
-      const access = await requirePermission("manage_banners");
+      const access = await requireAdminPermission("banners.view");
       if ("error" in access) return access.error;
     }
     const now = new Date();
@@ -76,7 +76,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("manage_banners");
+  const access = await requireAdminPermission("banners.add");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema(new URL(request.url).origin));

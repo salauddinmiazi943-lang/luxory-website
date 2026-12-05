@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Category, Product, User } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const restoreSchema = z.object({
@@ -14,7 +14,7 @@ const restoreSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const access = await requirePermission("manage_products");
+  const access = await requireAdminPermission("product_recycle_bin.view");
   if ("error" in access) return access.error;
   try {
     await connectDb();
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("manage_products");
+  const access = await requireAdminPermission("product_recycle_bin.restore");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, restoreSchema);

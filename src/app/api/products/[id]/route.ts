@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Category, Product, User } from "@/lib/models";
-import { getSession, hasPermission, requireUser } from "@/lib/auth";
+import { getSession, hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, translated } from "@/lib/http";
 import mongoose from "mongoose";
 import { isValidQuantity, productUnits } from "@/lib/product-units";
@@ -89,7 +89,10 @@ export async function GET(_request: Request, { params }: Context) {
     }).populate("category", "name slug attributeDefinitions").lean();
     if (!item) return Response.json({ error: "Product not found" }, { status: 404 });
     const owner = session?.role === "vendor" && String(item.vendor) === session.id;
-    const admin = session && (session.role === "super_admin" || (session.role === "admin" && hasPermission(session, "manage_products")));
+    const admin = session && (session.role === "super_admin" || (session.role === "admin"
+      && (hasAdminPermission(session, "products.view") || hasAdminPermission(session, "products.edit")
+        || hasAdminPermission(session, "products.delete") || hasAdminPermission(session, "products.approve")
+        || hasAdminPermission(session, "featured_products.view") || hasAdminPermission(session, "featured_products.edit"))));
     if ((!item.active || !item.approved) && !owner && !admin) return Response.json({ error: "Product not found" }, { status: 404 });
     return Response.json({ item });
   } catch (error) {
@@ -108,12 +111,26 @@ export async function PATCH(request: Request, { params }: Context) {
     if (!mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid product id" }, { status: 400 });
     const item = await Product.findOne({ _id: id, deletedAt: { $exists: false } });
     if (!item) return Response.json({ error: "Product not found" }, { status: 404 });
-    const admin = access.user.role !== "vendor" && hasPermission(access.user, "manage_products");
-    const featureManager = access.user.role !== "vendor" && hasPermission(access.user, "manage_featured")
-      && Object.keys(parsed.data).length === 1 && Object.hasOwn(parsed.data, "featured");
+    const changedKeys = Object.keys(parsed.data);
+    const admin = access.user.role !== "vendor" && hasAdminPermission(access.user, "products.edit");
+    const approvalManager = access.user.role !== "vendor"
+      && changedKeys.includes("approved")
+      && changedKeys.every((key) => key === "approved" || key === "active")
+      && hasAdminPermission(access.user, "products.approve");
+    const featureManager = access.user.role !== "vendor" && hasAdminPermission(access.user, "featured_products.edit")
+      && changedKeys.length === 1 && Object.hasOwn(parsed.data, "featured");
     const vendorOwner = access.user.role === "vendor" && String(item.vendor) === access.user.id;
-    if (!admin && !vendorOwner && !featureManager) return Response.json({ error: "Forbidden" }, { status: 403 });
+    if (!admin && !vendorOwner && !featureManager && !approvalManager) return Response.json({ error: "Forbidden" }, { status: 403 });
     if (featureManager && Object.keys(parsed.data).some((key) => key !== "featured")) return Response.json({ error: "Forbidden" }, { status: 403 });
+    if (access.user.role === "admin" && access.user.adminPermissions !== undefined) {
+      if (Object.hasOwn(parsed.data, "approved") && changedKeys.some((key) => key !== "approved" && key !== "active")
+        || Object.hasOwn(parsed.data, "approved") && !hasAdminPermission(access.user, "products.approve")) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      if (Object.hasOwn(parsed.data, "featured") && !hasAdminPermission(access.user, "featured_products.edit")) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
     const currentVariants = (item.variants ?? []) as ProductVariantRecord[];
     const nextVariants: ProductVariantRecord[] = parsed.data.variants ?? currentVariants;
     const nextUnit = parsed.data.unit ?? item.unit ?? "piece";
@@ -232,7 +249,7 @@ export async function DELETE(_request: Request, { params }: Context) {
     if (!mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid product id" }, { status: 400 });
     const item = await Product.findOne({ _id: id, deletedAt: { $exists: false } });
     if (!item) return Response.json({ error: "Product not found" }, { status: 404 });
-    const admin = access.user.role !== "vendor" && hasPermission(access.user, "manage_products");
+    const admin = access.user.role !== "vendor" && hasAdminPermission(access.user, "products.delete");
     if (!admin && !(access.user.role === "vendor" && String(item.vendor) === access.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
     item.deletedAt = new Date();
     item.deletedBy = new mongoose.Types.ObjectId(access.user.id);

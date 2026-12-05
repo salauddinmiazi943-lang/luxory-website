@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { apiError } from "@/lib/http";
 
 export async function GET() {
-  const access = await requireUser(["super_admin", "admin"]);
+  const access = await requireUser(["super_admin"]);
   if ("error" in access) return access.error;
   try {
     await connectDb();

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { OfferCategory } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, safeLink, translated } from "@/lib/http";
 
 const localized = z.object({
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
   try {
     const showAll = new URL(request.url).searchParams.get("all") === "true";
     if (showAll) {
-      const access = await requirePermission("manage_offers");
+      const access = await requireAdminPermission("offers.view");
       if ("error" in access) return access.error;
     }
 
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("manage_offers");
+  const access = await requireAdminPermission("offers.add");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);

@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { ProductComment } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const schema = z.object({ reply: z.string().trim().min(2).max(2000) });
@@ -11,7 +11,7 @@ type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Context) {
   try {
-    const access = await requirePermission("manage_products");
+    const access = await requireAdminPermission("product_reviews.reply");
     if ("error" in access) return access.error;
 
     const parsed = await readJson(request, schema);
@@ -36,7 +36,7 @@ export async function PATCH(request: Request, { params }: Context) {
 
 export async function DELETE(_request: Request, { params }: Context) {
   try {
-    const access = await requirePermission("manage_products");
+    const access = await requireAdminPermission("product_reviews.delete");
     if ("error" in access) return access.error;
     const { id } = await params;
     if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Invalid review ID" }, { status: 400 });

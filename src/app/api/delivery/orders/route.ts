@@ -10,7 +10,7 @@ export async function GET() {
     await connectDb();
     const staff = await User.findOne({ _id: access.user.id, role: "delivery_staff", status: "active" }).select("_id");
     if (!staff) return Response.json({ error: "Delivery staff account is not active" }, { status: 403 });
-    const orders = await Order.find({ "delivery.assignment.assignedTo": access.user.id })
+    const orders = await Order.find({ "delivery.assignment.assignedTo": access.user.id, deletedAt: { $exists: false } })
       .sort({ createdAt: -1 })
       .lean();
     const items = orders.map((order) => ({

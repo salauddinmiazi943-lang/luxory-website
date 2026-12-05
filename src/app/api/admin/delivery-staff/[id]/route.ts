@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { User } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 import { hasEmployeeIdUniqueIndex } from "@/lib/delivery-staff";
 
@@ -20,7 +20,7 @@ type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Context) {
   try {
-    const access = await requirePermission("manage_delivery_staff");
+    const access = await requireAdminPermission("delivery_staff.edit");
     if ("error" in access) return access.error;
 
     const parsed = await readJson(request, schema);

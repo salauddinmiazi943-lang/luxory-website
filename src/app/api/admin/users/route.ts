@@ -5,11 +5,13 @@ import { connectDb } from "@/lib/db";
 import { User } from "@/lib/models";
 import { requireUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
-import { ADMIN_PERMISSIONS } from "@/lib/permissions";
+import { isAdminPermissionKey } from "@/lib/permissions";
 
 const createSchema = z.object({
   name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(254),
-  password: z.string().min(10).max(128), permissions: z.array(z.enum(ADMIN_PERMISSIONS)).default([]),
+  password: z.string().min(10).max(128),
+  adminPermissions: z.array(z.string().refine(isAdminPermissionKey, "Unknown admin permission")).min(1, "Select at least one permission"),
+  maxProducts: z.number().int().min(0).max(100_000),
 });
 
 export async function GET() {
@@ -38,9 +40,10 @@ export async function POST(request: Request) {
     await connectDb();
     const item = await User.create({
       name: parsed.data.name, email: parsed.data.email.toLowerCase(), role: "admin",
-      permissions: parsed.data.permissions, passwordHash: await bcrypt.hash(parsed.data.password, 12),
+      permissions: [], adminPermissions: parsed.data.adminPermissions, maxProducts: parsed.data.maxProducts, productsAdded: 0,
+      passwordHash: await bcrypt.hash(parsed.data.password, 12),
     });
-    return NextResponse.json({ item: { id: String(item._id), name: item.name, email: item.email, role: item.role, permissions: item.permissions } }, { status: 201 });
+    return NextResponse.json({ item: { id: String(item._id), name: item.name, email: item.email, role: item.role, adminPermissions: item.adminPermissions, maxProducts: item.maxProducts, productsAdded: item.productsAdded } }, { status: 201 });
   } catch (error) {
     return apiError(error);
   }

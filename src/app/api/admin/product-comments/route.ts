@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { connectDb } from "@/lib/db";
 import { ProductComment } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError } from "@/lib/http";
 
 export async function GET() {
   try {
-    const access = await requirePermission("manage_products");
+    const access = await requireAdminPermission("product_reviews.view");
     if ("error" in access) return access.error;
 
     await connectDb();

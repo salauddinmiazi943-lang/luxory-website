@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { User } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 import { hasEmployeeIdUniqueIndex } from "@/lib/delivery-staff";
 
@@ -19,7 +19,7 @@ const createSchema = z.object({
 
 export async function GET() {
   try {
-    const access = await requirePermission("manage_delivery_staff");  
+    const access = await requireAdminPermission("delivery_staff.view");
     if ("error" in access) return access.error;  
   
     await connectDb();
@@ -35,7 +35,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const access = await requirePermission("manage_delivery_staff");  
+    const access = await requireAdminPermission("delivery_staff.add");
     if ("error" in access) return access.error;  
   
     const parsed = await readJson(request, createSchema);

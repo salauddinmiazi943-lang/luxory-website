@@ -53,7 +53,7 @@ function isContent(value: unknown): value is HomepageContentDraft {
     && (!("endDate" in campaign) || campaign.endDate === undefined || typeof campaign.endDate === "string");
 }
 
-export function AdminHomepageContent() {
+export function AdminHomepageContent({ canEdit = true }: { canEdit?: boolean }) {
   const [content, setContent] = useState<HomepageContentDraft>(EMPTY_HOMEPAGE_CONTENT);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -140,6 +140,7 @@ export function AdminHomepageContent() {
   if (loading) return <p className="subtle">Loading homepage content…</p>;
 
   return <form className="admin-form" onSubmit={saveContent}>
+    <fieldset disabled={!canEdit} style={{ display: "contents" }}>
     {error && <p className="form-error wide" role="alert">{error}</p>}
     {notice && <p className="form-success wide" role="status">{notice}</p>}
     <h3 className="wide">Homepage promotion cards</h3>
@@ -186,6 +187,7 @@ export function AdminHomepageContent() {
     <div className="field wide"><label>Campaign link</label><input value={content.campaign.link} maxLength={500} placeholder="/products" onChange={(event) => setContent((current) => ({ ...current, campaign: { ...current.campaign, link: event.target.value } }))} /></div>
     <div className="field"><label>Start date (optional)</label><input type="datetime-local" value={content.campaign.startDate ?? ""} onChange={(event) => setContent((current) => ({ ...current, campaign: { ...current.campaign, startDate: event.target.value } }))} /></div>
     <div className="field"><label>End date (optional)</label><input type="datetime-local" value={content.campaign.endDate ?? ""} onChange={(event) => setContent((current) => ({ ...current, campaign: { ...current.campaign, endDate: event.target.value } }))} /></div>
-    <button type="submit" className="button-primary wide" disabled={busy}>{busy ? "Saving…" : "Save homepage content"}</button>
+    {canEdit && <button type="submit" className="button-primary wide" disabled={busy}>{busy ? "Saving…" : "Save homepage content"}</button>}
+    </fieldset>
   </form>;
 }

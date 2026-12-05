@@ -1,9 +1,10 @@
-﻿"use client";
+"use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { ChevronDown, Home } from "lucide-react";
+import { PasswordInput } from "@/components/password-input";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 import { productUnits, quantityStep, unitLabel, type ProductUnit } from "@/lib/product-units";
 import { categoryProductPreset } from "@/lib/category-product-options";
@@ -17,6 +18,16 @@ import { OfferManager } from "@/components/offer-manager";
 import { AdminWhatsAppSettings } from "@/components/admin-whatsapp-settings";
 import { AdminDeliveryTracking } from "@/components/admin-delivery-tracking";
 import { isVideoMediaUrl } from "@/lib/media";
+import {
+  ADMIN_DASHBOARD_REGISTRY,
+  ADMIN_PERMISSION_OPTIONS,
+  hasRegisteredAdminFeature,
+  hasRegisteredAdminPermission,
+  legacyPermissionsForSection,
+  legacySectionsForPermissions,
+  sectionForLegacyPermission,
+  type AdminSection,
+} from "@/lib/permissions";
 import { ImageUploadSettings } from "@/components/image-upload-settings";
 import {
   DEFAULT_IMAGE_OPTIMIZATION_SETTINGS,
@@ -26,7 +37,10 @@ import {
   type ImageOptimizationSettings,
 } from "@/lib/image-optimization";
 
-type UserInfo = { id: string; name: string; email: string; role: string; permissions: string[] };
+type UserInfo = {
+  id: string; name: string; email: string; role: string; permissions: string[];
+  adminSections?: AdminSection[]; adminPermissions?: string[];
+};
 type Item = Record<string, unknown> & {
   _id: string; status?: string; title?: { en?: string; bn?: string }; name?: { en?: string; bn?: string };
   description?: { en?: string; bn?: string }; productDetails?: string; subtitle?: { en?: string; bn?: string };
@@ -38,6 +52,7 @@ type Item = Record<string, unknown> & {
   customerName?: string; message?: string; rating?: number; adminReply?: string; createdAt?: string; repliedAt?: string;
   product?: string | { _id?: string; slug?: string; title?: { en?: string; bn?: string } };
   unit?: string; variants?: { _id?: string; label: string; colorHex?: string; price: number; stock: number }[];
+  maxProducts?: number; productsAdded?: number;
   items?: { _id?: string; productId?: string; variantId?: string; vendorId?: string; title: string; variantLabel?: string; unit?: string; unitPrice?: number; quantity: number; status: string }[];
   delivery?: {
     verificationStatus?: string; progress?: string; deliveredAt?: string; deliveredBy?: string; notes?: string;
@@ -79,17 +94,22 @@ type VendorProductAccess = {
 type DeliveryStaffOption = { id: string; name: string; role: string };
 type DeliveryAssigneeOption = { id: string; name: string; employeeId: string };
 type ProductVariantDraft = { label: string; colorHex?: string; price: string; stock: string; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> };
-const permissionOptions = [
-  ["manage_categories", "Categories"], ["manage_banners", "Banners"], ["manage_products", "Products"],
-  ["manage_featured", "Featured products"], ["manage_offers", "Offers"], ["manage_announcements", "Announcements"], ["view_bookings", "View bookings"], ["manage_bookings", "Manage bookings"],
-  ["manage_delivery_staff", "Delivery staff"], ["manage_vendors", "Vendor applications"], ["view_messages", "Contact messages"],
-];
+const permissionOptions = ADMIN_PERMISSION_OPTIONS;
+function sectionLabels(adminSections: unknown, legacyPermissions: unknown, adminPermissions?: unknown) {
+  if (Array.isArray(adminPermissions)) {
+    return permissionOptions.filter(({ id }) => adminPermissions.includes(id)).map(({ label }) => label);
+  }
+  const sections = Array.isArray(adminSections)
+    ? adminSections
+    : legacySectionsForPermissions(Array.isArray(legacyPermissions) ? legacyPermissions.map(String) : []);
+  return ADMIN_DASHBOARD_REGISTRY
+    .filter((feature) => feature.section && sections.includes(feature.section))
+    .map((feature) => feature.label);
+}
 const statuses = ["pending", "confirmed", "shipped", "cancelled"];
-const SETTINGS_MENU_ITEMS = [
-  "bKash payments", "Shipping & Payment", "Stock movements", "Password",
-  "Admin users", "Homepage Content", "WhatsApp Settings", "Products", "Product Recycle Bin", "Messages",
-  "Offers", "Delivery staff",
-];
+const SETTINGS_MENU_ITEMS: string[] = ADMIN_DASHBOARD_REGISTRY
+  .filter((feature) => feature.group === "settings")
+  .map((feature) => feature.label);
 
 async function fetchDashboard(url: string) {
   try {
@@ -140,7 +160,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [tab, setTab] = useState("Overview");
   const [workspaceSearch, setWorkspaceSearch] = useState("");
-  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [settingsExpanded, setSettingsExpanded] = useState<boolean | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
@@ -185,20 +205,45 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     image: "",
   });
 
-  const can = useCallback((permission: string) => user?.role === "super_admin" || (user?.role === "admin" && user.permissions.includes(permission)), [user]);
+  const hasSection = useCallback((section: AdminSection) => {
+    if (user?.role === "super_admin") return true;
+    if (user?.role !== "admin") return false;
+    if (user.adminPermissions !== undefined) {
+      const featureKey = section === "manage_customer_orders"
+        ? "customer_orders"
+        : ADMIN_DASHBOARD_REGISTRY.find((feature) => feature.section === section)?.key;
+      return featureKey ? hasRegisteredAdminFeature(user, featureKey) : false;
+    }
+    if (user.adminSections !== undefined) return user.adminSections.includes(section);
+    if (section === "overview") return true;
+    return legacyPermissionsForSection(section).some((permission) => user.permissions.includes(permission));
+  }, [user]);
+  const can = useCallback((permission: string) => {
+    if (user?.role === "super_admin") return true;
+    if (user?.role !== "admin") return false;
+    if (permission.includes(".")) return hasRegisteredAdminPermission(user, permission);
+    if (user.adminPermissions !== undefined) {
+      const legacyGrant: Record<string, string> = { manage_bookings: "customer_orders.manage" };
+      const registeredGrant = legacyGrant[permission];
+      return registeredGrant ? hasRegisteredAdminPermission(user, registeredGrant) : false;
+    }
+    if (user.adminSections !== undefined) {
+      const section = sectionForLegacyPermission(permission);
+      return section ? hasSection(section) : false;
+    }
+    return user.permissions.includes(permission);
+  }, [user, hasSection]);
   const menu = useMemo(() => {
     if (!user) return [];
     if (user.role === "vendor") return ["Overview", "My products", "My bookings", "Password", "Profile"];
-    const choices: [string, string][] = [
-      ["Categories", "manage_categories"], ["Banners", "manage_banners"], ["Homepage Content", "manage_banners"], ["WhatsApp Settings", "manage_products"], ["Products", "manage_products"], ["Product Recycle Bin", "manage_products"], ["Product reviews", "manage_products"],
-      ["Featured products", "manage_featured"], ["Offers", "manage_offers"], ["Announcements", "manage_announcements"], ["Stock movements", "manage_products"],
-      ["Shipping & Payment", "manage_bookings"], ["bKash payments", "manage_bookings"],
-      ["Customer Orders", "view_bookings"], ["Reseller Orders", "manage_vendors"], ["Wholesaler Orders", "manage_vendors"],
-      ["Delivery staff", "manage_delivery_staff"], ["Vendor applications", "manage_vendors"], ["Reseller Applications", "manage_vendors"], ["Wholesaler Applications", "manage_vendors"],
-      ["Messages", "view_messages"],
-    ];
-    return ["Overview", ...choices.filter(([, permission]) => can(permission)).map(([label]) => label), ...(user.role === "super_admin" ? ["Approved Vendors", "Admin users", "Coin & Reward Settings", "Rewards & Vouchers Monitor"] : []), "Password", "Profile"];
-  }, [user, can]);
+    return ADMIN_DASHBOARD_REGISTRY
+      .filter((feature) => {
+        if (feature.accountOnly) return true;
+        if (feature.superAdminOnly) return user.role === "super_admin";
+        return hasRegisteredAdminFeature(user, feature.key);
+      })
+      .map((feature) => feature.label);
+  }, [user]);
   const filteredMenu = useMemo(() => {
     const query = workspaceSearch.trim().toLocaleLowerCase();
     return query ? menu.filter((item) => item.toLocaleLowerCase().includes(query)) : menu;
@@ -207,11 +252,24 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     ? SETTINGS_MENU_ITEMS.filter((item) => filteredMenu.includes(item))
     : [];
   const workspaceMenu = filteredMenu.filter((item) => kind !== "admin" || !SETTINGS_MENU_ITEMS.includes(item));
-  const settingsOpen = settingsExpanded || Boolean(workspaceSearch.trim() && groupedSettingsMenu.length);
+  const settingsDefaultOpen = kind === "admin" && user?.role === "admin" && groupedSettingsMenu.length > 0;
+  const settingsOpen = (settingsExpanded ?? settingsDefaultOpen) || Boolean(workspaceSearch.trim() && groupedSettingsMenu.length);
+  const activeTableFeature = ADMIN_DASHBOARD_REGISTRY.find((feature) => feature.label === tab);
+  const canViewTable = (user?.role === "vendor" && tab === "My products")
+    || !activeTableFeature?.actions.length
+    || can(`${activeTableFeature.key}.view`);
 
   const load = useCallback(async (target: string) => {
     setError(""); setNotice("");
-    const cached = target === "Product Recycle Bin" ? undefined : itemsCache.current.get(target);
+    if (kind === "admin" && user?.role === "admin") {
+      const feature = ADMIN_DASHBOARD_REGISTRY.find((entry) => entry.label === target);
+      if (feature?.actions.length && !hasRegisteredAdminPermission(user, `${feature.key}.view`)) {
+        setItems([]);
+        setLoading(false);
+        return;
+      }
+    }
+    const cached = target === "Product Recycle Bin" || target === "Customer Orders" ? undefined : itemsCache.current.get(target);
     if (cached) { setItems(cached); setLoading(false); } else { setLoading(true); }
     try {
       if (target === "Overview") {
@@ -307,7 +365,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       setItems([]);
       setError(reason instanceof Error ? reason.message : "Could not load this section");
     } finally { setLoading(false); }
-  }, [kind, productRecyclePage]);
+  }, [kind, productRecyclePage, user]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -333,7 +391,18 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           router.replace("/admin/login?error=unauthorized");
           return;
         }
-        if (active) setUser(data.user);
+        if (active) {
+          if (kind === "admin" && data.user.role === "admin") {
+            if (!hasRegisteredAdminFeature(data.user, "overview")) {
+              const firstFeature = ADMIN_DASHBOARD_REGISTRY.find((feature) =>
+                !feature.superAdminOnly && !feature.accountOnly && feature.key !== "overview"
+                && hasRegisteredAdminFeature(data.user!, feature.key),
+              );
+              setTab(firstFeature?.label ?? "Password");
+            }
+          }
+          setUser(data.user);
+        }
       } catch (reason) {
         if (active) { setError(reason instanceof Error ? reason.message : "Could not verify access"); setLoading(false); }
       }
@@ -346,7 +415,6 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     const timer = window.setTimeout(() => { void load(tab); }, 0);
     return () => window.clearTimeout(timer);
   }, [user, tab, load]);
-
   async function submitForm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setNotice(""); setBusy(true);
     const formElement = event.currentTarget;
@@ -433,7 +501,13 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         };
       } else if (tab === "Admin users") {
         endpoint = "/api/admin/users";
-        body = { name: form.get("name"), email: form.get("email"), password: form.get("password"), permissions: selectedPermissions };
+        body = {
+          name: form.get("name"),
+          email: form.get("email"),
+          password: form.get("password"),
+          adminPermissions: form.getAll("adminPermissions").map(String),
+          maxProducts: Number(form.get("maxProducts")),
+        };
       } else if (tab === "Delivery staff") {
         endpoint = "/api/admin/delivery-staff/accounts";
         body = {
@@ -660,7 +734,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
             className={`dashboard-nav-settings-toggle${groupedSettingsMenu.includes(tab) ? " selected" : ""}`}
             aria-expanded={settingsOpen}
             aria-controls="dashboard-settings-menu"
-            onClick={() => setSettingsExpanded((expanded) => !expanded)}
+            onClick={() => setSettingsExpanded(!settingsOpen)}
           >
             <span>Settings</span>
             <ChevronDown size={16} aria-hidden="true" />
@@ -678,17 +752,17 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         {loading ? <p className="subtle">Loading…</p> : tab === "Overview" ? <div className="stat-grid">{Object.entries(counts).map(([key, value]) => <div className="stat-card" key={key}><span>{key.replace(/[A-Z]/g, (letter) => ` ${letter}`).replace(/^./, (letter) => letter.toUpperCase())}</span><strong>{value}</strong></div>)}</div>
           : tab === "Profile" ? user?.role === "vendor" ? <VendorProfile /> : <div><p><strong>{user?.name}</strong></p><p>{user?.email}</p><p className="subtle">Role: {user?.role}</p></div>
           : tab === "Password" ? <ChangePasswordPanel />
-          : tab === "Homepage Content" ? <AdminHomepageContent />
-          : tab === "WhatsApp Settings" ? <AdminWhatsAppSettings />
+          : tab === "Homepage Content" ? <AdminHomepageContent canEdit={can("homepage_content.view") && can("homepage_content.edit")} />
+          : tab === "WhatsApp Settings" ? <AdminWhatsAppSettings canEdit={can("whatsapp_settings.view") && can("whatsapp_settings.edit")} />
           : tab === "Approved Vendors" && user.role === "super_admin" ? <VendorPermissionsManager />
           : tab === "Coin & Reward Settings" ? <CoinRewardSettingsPanel />
           : tab === "Rewards & Vouchers Monitor" ? <RewardsVouchersMonitor />
           : tab === "Stock movements" ? <StockMovementsMonitor />
-          : tab === "Shipping & Payment" ? <ShippingPaymentSettings />
-          : tab === "bKash payments" ? <BkashPaymentsMonitor />
-          : tab === "Wholesale & Reseller Orders" ? <AdminTradeRequests />
-          : tab === "Reseller Orders" ? <AdminTradeRequests roleFilter="reseller" />
-          : tab === "Wholesaler Orders" ? <AdminTradeRequests roleFilter="wholesaler" />
+          : tab === "Shipping & Payment" ? <ShippingPaymentSettings canEdit={can("shipping_payment.view") && can("shipping_payment.edit")} />
+          : tab === "bKash payments" ? <BkashPaymentsMonitor canVerify={can("bkash_payments.view") && can("bkash_payments.verify")} />
+          : tab === "Wholesale & Reseller Orders" ? <AdminTradeRequests canManage={can("reseller_orders.manage") || can("wholesaler_orders.manage")} />
+          : tab === "Reseller Orders" ? <AdminTradeRequests roleFilter="reseller" canManage={can("reseller_orders.manage")} />
+          : tab === "Wholesaler Orders" ? <AdminTradeRequests roleFilter="wholesaler" canManage={can("wholesaler_orders.manage")} />
           : tab === "Product Recycle Bin" ? <ProductRecoveryBin
             items={items}
             page={productRecyclePage}
@@ -696,13 +770,16 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
             total={productRecycleTotal}
             selectedIds={selectedDeletedProducts}
             canPermanentlyDelete={user.role === "super_admin"}
+            canRestore={can("product_recycle_bin.restore")}
             onSelectionChange={setSelectedDeletedProducts}
             onPageChange={(page) => { setSelectedDeletedProducts([]); setProductRecyclePage(page); }}
             onRestore={(ids) => { void restoreDeletedProducts(ids); }}
             onPermanentlyDelete={(id) => { void permanentlyDeleteProduct(id); }}
           />
           : <>
-            {["Categories", "Banners", "Products", "My products", "Admin users"].includes(tab) && <form className="admin-form" onSubmit={submitForm}>
+            {["Categories", "Banners", "Products", "My products", "Admin users"].includes(tab)
+              && (tab === "Categories" ? can("categories.add") : tab === "Banners" ? can("banners.add") : tab === "Products" ? can("products.add") : tab === "My products" ? user.role === "vendor" : user.role === "super_admin")
+              && <form className="admin-form" onSubmit={submitForm}>
               {tab === "Categories" && <span className="category-actions">
                 <div className="field"><label>Category name (English)</label><input name="nameEn" required maxLength={200} /></div><div className="field"><label>Category name (বাংলা)</label><input name="nameBn" maxLength={200} /></div>
                 <div className="field"><label>Parent category (optional, for sub-category)</label><select name="parentCategory" defaultValue=""><option value="">None</option>{categories.map((category) => <option key={category._id} value={category._id}>{category.name?.en || category.name?.bn || category._id}</option>)}</select></div>
@@ -804,18 +881,21 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
               </>}
               {tab === "Admin users" && <>
                 <div className="field"><label>Name</label><input name="name" required maxLength={120} /></div><div className="field"><label>Email</label><input name="email" type="email" required maxLength={254} /></div>
-                <div className="field wide"><label>Initial password (at least 10 characters)</label><input name="password" type="password" required minLength={10} maxLength={128} /></div>
-                <div className="wide permissions-field"><p>Permissions</p><div className="permission-grid">{permissionOptions.map(([permission, label]) => <label className="permission-option" key={permission}><input type="checkbox" checked={selectedPermissions.includes(permission)} onChange={(event) => setSelectedPermissions((current) => event.target.checked ? [...current, permission] : current.filter((value) => value !== permission))} />{label}</label>)}</div></div>
+                <div className="field wide"><label>Initial password (at least 10 characters)</label><PasswordInput name="password" required minLength={10} maxLength={128} /></div>
+                <div className="field wide"><label>Maximum products this sub-admin can add</label><input name="maxProducts" type="number" min="0" max="100000" step="1" required placeholder="Enter a product limit" /><small className="subtle">0 means this account cannot add products. The limit counts all products this account has added.</small></div>
+                <div className="wide permissions-field"><p>Choose each menu and action this sub-admin can access</p><div className="permission-grid">{permissionOptions.map(({ id, label, details }) => <label className="permission-option" key={id}><input type="checkbox" name="adminPermissions" value={id} checked={selectedPermissions.includes(id)} onChange={(event) => setSelectedPermissions((current) => event.target.checked ? [...current, id] : current.filter((value) => value !== id))} /><span><strong>{label}</strong><small>{details}</small></span></label>)}</div><small className="subtle">Select at least one permission. View, Add, Edit, and Delete are independent where available. Password and Profile remain available to the account owner; Super Admin controls cannot be delegated.</small></div>
               </>}
               {tab === "Delivery staff" && <>
                 <p className="subtle" style={{ marginBottom: 12 }}>Professional delivery staff management. Create, view, edit, activate/deactivate/suspend/reactivate accounts and review performance/history from existing order data. Assigned delivery area, invitation tokens, and dedicated COD/complaint reports require DB backup/migration and are pending.</p>
               </>}
               <button className="button-primary wide" disabled={busy || (tab === "My products" && user?.role === "vendor" && !canAddVendorProduct)}>{busy ? "Saving…" : tab === "Admin users" ? "Create sub-admin" : tab === "Delivery staff" ? "Create delivery staff account" : `Add ${tab === "My products" ? "product" : tab.slice(0, -1)}`}</button>
             </form>}
-            {tab === "Offers" ? <OfferManager legacyContent={items.length > 0
+            {tab === "Offers" ? <OfferManager canView={can("offers.view")} canAdd={can("offers.add")} canEdit={can("offers.edit")} canDelete={can("offers.delete")} legacyContent={items.length > 0
               ? <details className="legacy-offer-manager"><summary>Existing featured offer cards</summary><p className="subtle">These older single-card offers are kept separate from the new category menus.</p><div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div></details>
               : null} />
-              : <div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div>}
+              : canViewTable
+                ? <div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div>
+                : <p className="subtle">View permission is not enabled for this section. Permitted add actions remain available above.</p>}
           </>}
       </section>
     </div>
@@ -853,9 +933,9 @@ function ChangePasswordPanel() {
   return <form className="form-card" onSubmit={save} style={{ maxWidth: 560 }}>
     {error && <p className="form-error" role="alert">{error}</p>}{notice && <p className="form-success" role="status">{notice}</p>}
     <p className="subtle" style={{ marginTop: 0 }}>Use this form to change the password of your own account. You will stay signed in after the change.</p>
-    <div className="field"><label htmlFor="current-password">Current password</label><input id="current-password" name="currentPassword" type="password" autoComplete="current-password" required maxLength={128} /></div>
-    <div className="field"><label htmlFor="new-password">New password</label><input id="new-password" name="newPassword" type="password" autoComplete="new-password" required minLength={10} maxLength={128} /><small className="subtle">Minimum 10 characters.</small></div>
-    <div className="field"><label htmlFor="confirm-password">Confirm new password</label><input id="confirm-password" name="confirmPassword" type="password" autoComplete="new-password" required minLength={10} maxLength={128} /></div>
+    <div className="field"><label htmlFor="current-password">Current password</label><PasswordInput id="current-password" name="currentPassword" autoComplete="current-password" required maxLength={128} /></div>
+    <div className="field"><label htmlFor="new-password">New password</label><PasswordInput id="new-password" name="newPassword" autoComplete="new-password" required minLength={10} maxLength={128} /><small className="subtle">Minimum 10 characters.</small></div>
+    <div className="field"><label htmlFor="confirm-password">Confirm new password</label><PasswordInput id="confirm-password" name="confirmPassword" autoComplete="new-password" required minLength={10} maxLength={128} /></div>
     <button className="button-primary" disabled={busy}>{busy ? "Updating…" : "Change password"}</button>
   </form>;
 }
@@ -1002,7 +1082,7 @@ function CoinRewardSettingsPanel() {
   </form>;
 }
 
-function ProductReviewActions({ item, update }: { item: Item; update: (url: string, method: "PATCH" | "DELETE", body?: unknown) => Promise<string | null> }) {
+function ProductReviewActions({ item, update, canReply, canDelete }: { item: Item; update: (url: string, method: "PATCH" | "DELETE", body?: unknown) => Promise<string | null>; canReply: boolean; canDelete: boolean }) {
   const [activeAction, setActiveAction] = useState<"reply" | "delete" | null>(null);
   const [reply, setReply] = useState(item.adminReply ?? "");
   const [busy, setBusy] = useState(false);
@@ -1035,16 +1115,16 @@ function ProductReviewActions({ item, update }: { item: Item; update: (url: stri
 
   return <>
     <div className="product-review-actions">
-      <button type="button" className="product-review-action" aria-expanded={activeAction === "reply"} onClick={() => {
+      {canReply && <button type="button" className="product-review-action" aria-expanded={activeAction === "reply"} onClick={() => {
         setActionError("");
         setActiveAction((current) => current === "reply" ? null : "reply");
-      }}>{item.adminReply ? "Edit reply" : "Reply to customer"}</button>
-      <button type="button" className="product-review-action is-destructive" aria-expanded={activeAction === "delete"} onClick={() => {
+      }}>{item.adminReply ? "Edit reply" : "Reply to customer"}</button>}
+      {canDelete && <button type="button" className="product-review-action is-destructive" aria-expanded={activeAction === "delete"} onClick={() => {
         setActionError("");
         setActiveAction((current) => current === "delete" ? null : "delete");
-      }}>Delete review</button>
+      }}>Delete review</button>}
     </div>
-    {activeAction === "reply" && <form className="product-review-action-panel" onSubmit={submitReply}>
+    {canReply && activeAction === "reply" && <form className="product-review-action-panel" onSubmit={submitReply}>
       <label htmlFor={`review-reply-${item._id}`}>Reply to customer</label>
       <textarea id={`review-reply-${item._id}`} value={reply} onChange={(event) => setReply(event.target.value)} minLength={2} maxLength={2000} required rows={3} />
       {actionError && <p className="form-error" role="alert">{actionError}</p>}
@@ -1053,7 +1133,7 @@ function ProductReviewActions({ item, update }: { item: Item; update: (url: stri
         <button type="button" className="product-review-action" disabled={busy} onClick={() => setActiveAction(null)}>Cancel</button>
       </div>
     </form>}
-    {activeAction === "delete" && <div className="product-review-action-panel is-delete">
+    {canDelete && activeAction === "delete" && <div className="product-review-action-panel is-delete">
       <p>Delete this review? This action cannot be undone.</p>
       {actionError && <p className="form-error" role="alert">{actionError}</p>}
       <div className="product-review-action-buttons">
@@ -1066,12 +1146,22 @@ function ProductReviewActions({ item, update }: { item: Item; update: (url: stri
 
 function DataTable({ tab, items, update, can, categories, vendors, userRole, userId, setError, setNotice, showAddForm, setShowAddForm, newOffer, setNewOffer, load }: { tab: string; items: Item[]; update: (url: string, method: "PATCH" | "DELETE" | "POST", body?: unknown) => Promise<string | null>; can: (permission: string) => boolean; categories: Category[]; vendors: VendorOption[]; userRole: string; userId: string; setError: (message: string) => void; setNotice: (message: string) => void; showAddForm: boolean; setShowAddForm: (v: boolean) => void; newOffer: { title: { en: string; bn: string }; subtitle: { en: string; bn: string }; link: string; order: number; active: boolean; image: string }; setNewOffer: (v: { title: { en: string; bn: string }; subtitle: { en: string; bn: string }; link: string; order: number; active: boolean; image: string }) => void; load: (t: string) => void }) {
   const [editingProduct, setEditingProduct] = useState<Item | null>(null);
+  const [editingAdminId, setEditingAdminId] = useState("");
+  const [editingAdminPermissions, setEditingAdminPermissions] = useState<string[]>([]);
   const [deliveryActors, setDeliveryActors] = useState<DeliveryStaffOption[]>([]);
   const [deliveryAssignees, setDeliveryAssignees] = useState<DeliveryAssigneeOption[]>([]);
   const [auditFrequency, setAuditFrequency] = useState(0);
   const [draggedCategoryId, setDraggedCategoryId] = useState("");
   const [, setDefaultDeliveryCharge] = useState(60);
   const [notificationProviders, setNotificationProviders] = useState<{ emailConfigured: boolean; smsConfigured: boolean } | null>(null);
+
+  async function saveAdminSections(id: string) {
+    const failure = await update(`/api/admin/users/${id}`, "PATCH", { adminPermissions: editingAdminPermissions });
+    if (!failure) {
+      setEditingAdminId("");
+      setEditingAdminPermissions([]);
+    }
+  }
 
   function deleteCategory(item: Item) {
     if (!window.confirm(`Permanently delete "${localizedName(item)}"? This only works if it has no products or sub-categories.`)) return;
@@ -1112,7 +1202,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
   }
 
   useEffect(() => {
-    if (!["Bookings", "Customer Orders", "My bookings"].includes(tab) || !can("manage_bookings")) return;
+    if (!["Bookings", "Customer Orders", "My bookings"].includes(tab) || !can("customer_orders.manage")) return;
     let active = true;
     Promise.all([fetch("/api/admin/delivery-settings"), fetch("/api/admin/delivery-staff"), fetch("/api/admin/delivery-assignees")])
       .then(async ([settingsResponse, actorsResponse, assigneesResponse]) => {
@@ -1146,11 +1236,11 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       <p>{item.message}</p>
       {item.images?.length ? <div className="product-comment-images">{item.images.map((url, index) => <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer"><Image src={url} alt={`Review image ${index + 1}`} width={140} height={140} unoptimized /></a>)}</div> : null}
       {item.adminReply && <p className="product-comment-reply"><strong>Current reply:</strong> {item.adminReply}</p>}
-      <ProductReviewActions item={item} update={update} />
+      <ProductReviewActions item={item} update={update} canReply={can("product_reviews.reply")} canDelete={can("product_reviews.delete")} />
     </article>;
   })}{items.length === 0 && <p className="subtle">No customer reviews yet.</p>}</div>;
 
-  if (tab === "Delivery staff") return <DeliveryStaffManager staff={items as unknown as { _id: string; employeeId?: string; name: string; email: string; phone?: string; address?: string; status: string; createdAt?: string }[]} reload={() => load(tab)} setNotice={setNotice} setError={setError} />;
+  if (tab === "Delivery staff") return <DeliveryStaffManager staff={items as unknown as { _id: string; employeeId?: string; name: string; email: string; phone?: string; address?: string; status: string; createdAt?: string }[]} reload={() => load(tab)} setNotice={setNotice} setError={setError} canAdd={can("delivery_staff.add")} canEdit={can("delivery_staff.edit")} />;
 
   if (["Categories", "Banners", "Offers", "Announcements", "Products", "My products", "Featured products"].includes(tab)) {
     const endpoint = tab === "Categories" ? "/api/categories" : tab === "Banners" ? "/api/banners" : tab === "Offers" ? "/api/offers" : tab === "Announcements" ? "/api/announcements" : "/api/products";
@@ -1158,7 +1248,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
     const isSimpleTab = tab === "Offers" || tab === "Announcements";
 
     return <>
-    {isSimpleTab && showAddForm && (
+    {isSimpleTab && showAddForm && ((tab === "Offers" && can("offers.add")) || (tab === "Announcements" && can("announcements.add"))) && (
       <section className="card" style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>
           {tab === "Offers" ? "নতুন অফার যোগ করুন / Add New Offer" : "নতুন ঘোষণা যোগ করুন / Add New Announcement"}
@@ -1319,12 +1409,12 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       const categoryName = typeof item.category === "object" && item.category !== null ? item.category.name?.en : "";
       return <tr
         key={item._id}
-        draggable={tab === "Categories"}
-        onDragStart={tab === "Categories" ? (event) => {
+        draggable={tab === "Categories" && can("categories.edit")}
+        onDragStart={tab === "Categories" && can("categories.edit") ? (event) => {
           setDraggedCategoryId(item._id);
           event.dataTransfer.effectAllowed = "move";
         } : undefined}
-        onDrop={tab === "Categories" ? (event) => {
+        onDrop={tab === "Categories" && can("categories.edit") ? (event) => {
           event.preventDefault();
           if (!draggedCategoryId || draggedCategoryId === item._id) return;
           const ordered = items.map((category) => category._id);
@@ -1336,7 +1426,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
           void update("/api/categories/reorder", "POST", { items: ordered.map((id, order) => ({ id, order })) });
           setDraggedCategoryId("");
         } : undefined}
-        onDragOver={tab === "Categories" ? (event) => event.preventDefault() : undefined}
+        onDragOver={tab === "Categories" && can("categories.edit") ? (event) => event.preventDefault() : undefined}
       >
         <td>{localizedName(item)}{tab === "Categories" && <><small className="admin-product-unit">{item.parentCategory ? "Sub-category" : "Main category"} · Order: {item.order ?? 0} · Drag to reorder</small></>}</td>
         {tab === "Offers" && <>
@@ -1351,11 +1441,11 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         {(tab === "Products" || tab === "My products" || tab === "Featured products") && <>
           <td><strong>{categoryName || "—"}</strong><small className="admin-product-unit">{variants.length ? variants.map((variant) => `${variant.label}: ৳${variant.price.toLocaleString("en-BD")} · stock ${variant.stock}`).join(" | ") : `${unitLabel(item.unit)}${item.stock !== undefined ? ` · stock ${item.stock}` : ""}`}</small></td>
           <td>{variants.length ? <><strong>From ৳{Math.min(...variants.map((variant) => variant.price)).toLocaleString("en-BD")}</strong><small className="admin-product-unit">Price varies by option</small></> : effectivePrice === undefined ? "—" : <><strong>৳{effectivePrice.toLocaleString("en-BD")}</strong>{item.discountPrice != null && item.price != null && <small className="admin-product-unit"><del>৳{item.price.toLocaleString("en-BD")}</del> sale / {unitLabel(item.unit)}</small>}{item.discountPrice == null && <small className="admin-product-unit">per {unitLabel(item.unit)}</small>}</>}</td>
-          <td>{item.featured ? "Yes" : "No"}{can("manage_featured") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { featured: !item.featured })}>Toggle</button>}</td>
+          <td>{item.featured ? "Yes" : "No"}{can("featured_products.edit") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { featured: !item.featured })}>Toggle</button>}</td>
         </>}
         <td><span className="status-pill">{tab === "Categories" && item.archived === true ? "archived" : item.active === false ? "inactive" : "active"}</span></td>
-        {tab === "Products" && <td><span className="status-pill">{item.approved === false ? "pending review" : "approved"}</span>{can("manage_products") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { approved: item.approved === false, active: item.approved === false })}>{item.approved === false ? "Approve" : "Unapprove"}</button>}</td>}
-        <td>{tab !== "Featured products" && <button className="inline-button" onClick={() => {
+        {tab === "Products" && <td><span className="status-pill">{item.approved === false ? "pending review" : "approved"}</span>{can("products.approve") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { approved: item.approved === false, active: item.approved === false })}>{item.approved === false ? "Approve" : "Unapprove"}</button>}</td>}
+        <td>{tab !== "Featured products" && ((tab === "Categories" && can("categories.edit")) || (tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || (tab === "Announcements" && can("announcements.edit")) || ((tab === "Products" || tab === "My products") && can("products.edit"))) && <button className="inline-button" onClick={() => {
       if (tab === "Categories") {
         const name = item.name as { en?: string; bn?: string };
         const en = window.prompt("Category name in English", name?.en ?? "");
@@ -1459,16 +1549,16 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         setEditingProduct(item);
       }
     }}>Edit</button>}
-    {tab === "Categories" && <CategoryImageUploader item={item} update={update} setError={setError} />}
-    {tab === "Banners" && <BannerMediaUploader item={item} update={update} setError={setError} setNotice={setNotice} />}
-    {tab === "Categories" && item.archived === true && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { archived: false, active: true })}>Restore</button>}
-    {tab === "Categories" && item.archived !== true && <button className="inline-button" onClick={() => {
+    {tab === "Categories" && can("categories.edit") && <CategoryImageUploader item={item} update={update} setError={setError} />}
+    {tab === "Banners" && can("banners.edit") && <BannerMediaUploader item={item} update={update} setError={setError} setNotice={setNotice} />}
+    {tab === "Categories" && can("categories.edit") && item.archived === true && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { archived: false, active: true })}>Restore</button>}
+    {tab === "Categories" && can("categories.delete") && item.archived !== true && <button className="inline-button" onClick={() => {
       const reason = window.prompt("Archive reason (optional)", "");
       if (reason !== null && window.confirm("Archive this category? Existing products and sub-categories will be preserved.")) void update(`${endpoint}/${item._id}`, "DELETE", { action: "archive", reason: reason.trim() });
     }}>Archive</button>}
-    {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
-    {tab === "Categories" && <><button className="inline-button" onClick={() => deleteCategory(item)}>Delete</button><button className="inline-button" onClick={() => reassignAndDeleteCategory(item)}>Reassign &amp; delete</button></>}
-    {tab !== "Categories" && (tab !== "Featured products" || can("manage_products")) && <button className="inline-button" title={tab === "Products" || tab === "My products" || tab === "Featured products" ? "Moves the product to the recycle bin; it can be restored." : undefined} onClick={() => {
+    {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && ((tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || (tab === "Announcements" && can("announcements.edit"))) && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
+    {tab === "Categories" && can("categories.delete") && <><button className="inline-button" onClick={() => deleteCategory(item)}>Delete</button><button className="inline-button" onClick={() => reassignAndDeleteCategory(item)}>Reassign &amp; delete</button></>}
+    {(tab === "Products" || tab === "My products") && can("products.delete") && <button className="inline-button" title="Moves the product to the recycle bin; it can be restored." onClick={() => {
       const isProduct = tab === "Products" || tab === "My products" || tab === "Featured products";
       const prompt = isProduct ? "Move this product to the Product Recycle Bin? An admin can restore it." : "Delete this item?";
       if (window.confirm(prompt)) void update(`${endpoint}/${item._id}`, "DELETE");
@@ -1571,6 +1661,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       {canManage && itemLines.some((line) => line.status === "delivered" || line.status === "failed") && <button className="inline-button" onClick={() => { const counted = []; for (const line of itemLines.filter((entry) => entry.status === "delivered" || entry.status === "failed")) { if (!line.productId) { setError("Order product details are unavailable for return counting."); return; } const value = window.prompt(`Physical count received for ${line.title} (ordered: ${line.quantity})`, String(line.quantity)); if (value === null) return; const quantity = Number(value); if (!Number.isFinite(quantity) || quantity < 0 || quantity > line.quantity) { setError(`Enter a physical count from 0 to ${line.quantity} for ${line.title}.`); return; } if (quantity > 0) counted.push({ productId: line.productId, ...(line.variantId ? { variantId: line.variantId } : {}), countedQuantity: quantity }); } if (!counted.length) { setError("At least one returned product must be physically counted."); return; } const notes = window.prompt("Optional return receipt notes", ""); if (notes !== null) void update(deliveryEndpoint, "POST", { action: "record_return", items: counted, notes }); }}>Record physical return</button>}
       {can("manage_bookings") && pendingReturns.map((receipt) => <button className="inline-button" key={receipt._id} onClick={() => { const condition = window.prompt(`Inspect returned item condition for ${receipt.title}: good / damaged / disputed`, "good"); if (condition && ["good", "damaged", "disputed"].includes(condition)) void update(deliveryEndpoint, "POST", { action: "confirm_return", returnId: receipt._id, condition }); else if (condition !== null) setError("Choose good, damaged, or disputed. Only good items are restocked."); }}>Inspect and confirm return: {receipt.title} ({receipt.countedQuantity}/{receipt.expectedQuantity})</button>)}
       {can("manage_bookings") && openReports.map((report) => <button className="inline-button" key={report._id} onClick={() => { if (window.confirm("Mark this customer delivery report as reviewed and resolved?")) void update(deliveryEndpoint, "POST", { action: "resolve_report", reportId: report._id }); }}>Resolve report: {report.reason}</button>)}
+      {tab === "Customer Orders" && can("customer_orders.delete") && <button className="inline-button" onClick={() => { if (window.confirm("Remove this order from active order lists? The order and its delivery/audit history will be retained.")) void update(`/api/orders/${item._id}`, "DELETE"); }}>Delete order</button>}
       </div></> : <span className="subtle">View only</span>}</td></tr>;
   })}</tbody></table></>;
   }
@@ -1580,15 +1671,63 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       : tab === "Reseller & Wholesaler applications" ? items.filter((item) => item.applicationType === "reseller" || item.applicationType === "wholesaler")
       : items.filter((item) => (item.applicationType ?? "vendor") === "vendor");
     const emptyLabel = tab === "Reseller Applications" ? "কোনো রিসেলার আবেদন নেই।" : tab === "Wholesaler Applications" ? "কোনো হোলসেলার আবেদন নেই।" : tab === "Reseller & Wholesaler applications" ? "কোনো রিসেলার/হোলসেলার আবেদন নেই।" : "কোনো ভেন্ডর আবেদন নেই।";
+    const canManageApplications = tab === "Reseller Applications" ? can("reseller_applications.manage")
+      : tab === "Wholesaler Applications" ? can("wholesaler_applications.manage")
+        : tab === "Reseller & Wholesaler applications" ? can("reseller_applications.manage") || can("wholesaler_applications.manage")
+          : can("vendor_applications.manage");
     if (filtered.length === 0) return <p className="subtle">{emptyLabel}</p>;
-    return <table className="data-table"><thead><tr><th>Type</th><th>Shop / contact</th><th>Details / documents</th><th>Status</th><th>Decision</th></tr></thead><tbody>{filtered.map((item) => <tr key={item._id}><td><span className="status-pill">{String((item as Record<string, unknown>).applicationType ?? "vendor")}</span></td><td>{String(item.shopName)}<br />{String(item.email)}<br />{item.createdAt ? new Date(String(item.createdAt)).toLocaleString() : ""}</td><td><strong>{String(item.name)}</strong> · {String(item.phone)}<br />{String(item.address)}{(item as Record<string, unknown>).tradeLicense ? <><br />Trade license: {String((item as Record<string, unknown>).tradeLicense)}</> : null}{(item as Record<string, unknown>).description ? <><br /><span className="subtle">{String((item as Record<string, unknown>).description)}</span></> : null}<br />{Array.isArray(item.documents) && item.documents.map((document, index) => <a className="inline-button" key={String(document)} href={String(document)} target="_blank" rel="noreferrer">Document {index + 1}</a>)}</td><td><span className="status-pill">{String(item.status)}</span></td><td>{item.status === "pending" && <><button className="inline-button" onClick={() => void update(`/api/vendor-applications/${item._id}`, "PATCH", { status: "approved" })}>Approve</button><button className="inline-button" onClick={() => void update(`/api/vendor-applications/${item._id}`, "PATCH", { status: "rejected" })}>Reject</button></>}<button className="inline-button" onClick={() => { const approved = item.status === "approved"; if (window.confirm(approved ? "Remove this application? If the account has products or orders, it will be suspended instead of deleted." : "Delete this application permanently?")) void update(`/api/vendor-applications/${item._id}`, "DELETE").then((failure) => { if (!failure) setNotice("Application removed."); }); }}>Delete</button></td></tr>)}</tbody></table>;
+    return <table className="data-table"><thead><tr><th>Type</th><th>Shop / contact</th><th>Details / documents</th><th>Status</th><th>Decision</th></tr></thead><tbody>{filtered.map((item) => <tr key={item._id}><td><span className="status-pill">{String((item as Record<string, unknown>).applicationType ?? "vendor")}</span></td><td>{String(item.shopName)}<br />{String(item.email)}<br />{item.createdAt ? new Date(String(item.createdAt)).toLocaleString() : ""}</td><td><strong>{String(item.name)}</strong> · {String(item.phone)}<br />{String(item.address)}{(item as Record<string, unknown>).tradeLicense ? <><br />Trade license: {String((item as Record<string, unknown>).tradeLicense)}</> : null}{(item as Record<string, unknown>).description ? <><br /><span className="subtle">{String((item as Record<string, unknown>).description)}</span></> : null}<br />{Array.isArray(item.documents) && item.documents.map((document, index) => <a className="inline-button" key={String(document)} href={String(document)} target="_blank" rel="noreferrer">Document {index + 1}</a>)}</td><td><span className="status-pill">{String(item.status)}</span></td><td>{canManageApplications && item.status === "pending" && <><button className="inline-button" onClick={() => void update(`/api/vendor-applications/${item._id}`, "PATCH", { status: "approved" })}>Approve</button><button className="inline-button" onClick={() => void update(`/api/vendor-applications/${item._id}`, "PATCH", { status: "rejected" })}>Reject</button></>}{canManageApplications && <button className="inline-button" onClick={() => { const approved = item.status === "approved"; if (window.confirm(approved ? "Remove this application? If the account has products or orders, it will be suspended instead of deleted." : "Delete this application permanently?")) void update(`/api/vendor-applications/${item._id}`, "DELETE").then((failure) => { if (!failure) setNotice("Application removed."); }); }}>Delete</button>}</td></tr>)}</tbody></table>;
   }
-  if (tab === "Messages") return <table className="data-table"><thead><tr><th>From</th><th>Subject</th><th>Message</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>{items.map((item) => <tr key={item._id}><td><strong>{String(item.name)}</strong><br />{String(item.email)}{item.phone ? <><br />Phone: {String(item.phone)}</> : null}{item.address ? <><br />Address: {String(item.address)}</> : null}{item.inquiryType ? <><br /><span className="status-pill">{String(item.inquiryType)}</span></> : null}</td><td>{String(item.subject)}</td><td style={{ whiteSpace: "pre-wrap" }}>{String(item.message)}</td><td>{new Date(String(item.createdAt)).toLocaleDateString()}</td><td>{item.read ? <span className="status-pill">Read</span> : <span className="status-pill">New</span>}</td><td><button className="inline-button" onClick={() => void update(`/api/contact/${item._id}`, "PATCH", { read: !item.read })}>{item.read ? "Mark unread" : "Mark read"}</button><button className="inline-button" onClick={() => { if (window.confirm("এই মেসেজটি স্থায়ীভাবে মুছে ফেলবেন?")) void update(`/api/contact/${item._id}`, "DELETE"); }}>Delete</button></td></tr>)}</tbody></table>;
-  if (tab === "Admin users") return <table className="data-table"><thead><tr><th>Name</th><th>Email</th><th>Permissions</th><th>Status</th><th>Action</th></tr></thead><tbody>{items.map((item) => <tr key={item._id}><td>{String(item.name)}</td><td>{String(item.email)}</td><td>{Array.isArray(item.permissions) ? item.permissions.map(String).join(", ") : ""}</td><td>{String(item.status)}</td><td><button className="inline-button" onClick={() => {
-    const current = Array.isArray(item.permissions) ? item.permissions.map(String).join(", ") : "";
-    const value = window.prompt(`Enter permission names separated by commas:\n${permissionOptions.map(([permission]) => permission).join(", ")}`, current);
-    if (value !== null) void update(`/api/admin/users/${item._id}`, "PATCH", { permissions: value.split(",").map((permission) => permission.trim()).filter(Boolean) });
-  }}>Edit permissions</button><button className="inline-button" onClick={() => void update(`/api/admin/users/${item._id}`, "PATCH", { status: item.status === "active" ? "inactive" : "active" })}>{item.status === "active" ? "Deactivate" : "Activate"}</button><button className="inline-button" disabled={String(item._id) === userId} onClick={() => { if (window.confirm("Delete this sub-admin permanently?")) void update(`/api/admin/users/${item._id}`, "DELETE").then((failure) => { if (!failure) setNotice("Sub-admin deleted."); }); }}>Delete</button></td></tr>)}</tbody></table>;
+  if (tab === "Messages") return <table className="data-table"><thead><tr><th>From</th><th>Subject</th><th>Message</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>{items.map((item) => <tr key={item._id}><td><strong>{String(item.name)}</strong><br />{String(item.email)}{item.phone ? <><br />Phone: {String(item.phone)}</> : null}{item.address ? <><br />Address: {String(item.address)}</> : null}{item.inquiryType ? <><br /><span className="status-pill">{String(item.inquiryType)}</span></> : null}</td><td>{String(item.subject)}</td><td style={{ whiteSpace: "pre-wrap" }}>{String(item.message)}</td><td>{new Date(String(item.createdAt)).toLocaleDateString()}</td><td>{item.read ? <span className="status-pill">Read</span> : <span className="status-pill">New</span>}</td><td>{can("messages.edit") && <button className="inline-button" onClick={() => void update(`/api/contact/${item._id}`, "PATCH", { read: !item.read })}>{item.read ? "Mark unread" : "Mark read"}</button>}{can("messages.delete") && <button className="inline-button" onClick={() => { if (window.confirm("এই মেসেজটি স্থায়ীভাবে মুছে ফেলবেন?")) void update(`/api/contact/${item._id}`, "DELETE"); }}>Delete</button>}</td></tr>)}</tbody></table>;
+  if (tab === "Admin users") return <table className="data-table">
+    <thead><tr><th>Name</th><th>Email</th><th>Permissions granted</th><th>Products added / limit</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>{items.map((item) => {
+      const id = String(item._id);
+      const isEditing = editingAdminId === id;
+      const currentUser = {
+        role: "admin",
+        permissions: Array.isArray(item.permissions) ? item.permissions.map(String) : [],
+        ...(Array.isArray(item.adminSections) ? { adminSections: item.adminSections as AdminSection[] } : {}),
+        ...(Array.isArray(item.adminPermissions) ? { adminPermissions: item.adminPermissions.filter((value): value is string => typeof value === "string") } : {}),
+      };
+      const currentPermissions = permissionOptions
+        .filter(({ id: permission }) => hasRegisteredAdminPermission(currentUser, permission))
+        .map(({ id: permission }) => permission);
+      return <Fragment key={id}>
+        <tr>
+          <td>{String(item.name)}</td><td>{String(item.email)}</td>
+          <td>{sectionLabels(item.adminSections, item.permissions, item.adminPermissions).join(" | ")}</td>
+          <td>{typeof item.maxProducts === "number" ? `${Number(item.productsAdded ?? 0)} / ${item.maxProducts}` : "No limit (existing account)"}</td>
+          <td>{String(item.status)}</td>
+          <td>
+            <button className="inline-button" onClick={() => {
+              if (isEditing) {
+                setEditingAdminId("");
+                setEditingAdminPermissions([]);
+              } else {
+                setEditingAdminId(id);
+                setEditingAdminPermissions(currentPermissions);
+              }
+            }}>{isEditing ? "Cancel" : "Edit permissions"}</button>
+            <button className="inline-button" onClick={() => void update(`/api/admin/users/${id}`, "PATCH", { status: item.status === "active" ? "inactive" : "active" })}>{item.status === "active" ? "Deactivate" : "Activate"}</button>
+            <button className="inline-button" disabled={id === userId} onClick={() => { if (window.confirm("Delete this sub-admin permanently?")) void update(`/api/admin/users/${id}`, "DELETE").then((failure) => { if (!failure) setNotice("Sub-admin deleted."); }); }}>Delete</button>
+          </td>
+        </tr>
+        {isEditing && <tr><td colSpan={6}>
+          <div className="permissions-field">
+            <p>Select the menus and actions this sub-admin can use</p>
+            <div className="permission-grid">{permissionOptions.map(({ id, label, details }) => <label className="permission-option" key={id}>
+              <input type="checkbox" checked={editingAdminPermissions.includes(id)} onChange={(event) => setEditingAdminPermissions((current) => event.target.checked
+                ? current.includes(id) ? current : [...current, id]
+                : current.filter((value) => value !== id))} />
+              <span><strong>{label}</strong><small>{details}</small></span>
+            </label>)}</div>
+            <button type="button" className="button-primary" onClick={() => void saveAdminSections(id)}>Save selected permissions</button>
+          </div>
+        </td></tr>}
+      </Fragment>;
+    })}</tbody>
+  </table>;
   return items.length ? <pre>{JSON.stringify(items, null, 2)}</pre> : <p className="subtle">Nothing to show yet.</p>;
 }
 
@@ -1938,6 +2077,7 @@ type ProductRecoveryBinProps = {
   total: number;
   selectedIds: string[];
   canPermanentlyDelete: boolean;
+  canRestore: boolean;
   onSelectionChange: (ids: string[]) => void;
   onPageChange: (page: number) => void;
   onRestore: (ids: string[]) => void;
@@ -1945,7 +2085,7 @@ type ProductRecoveryBinProps = {
 };
 
 function ProductRecoveryBin({
-  items, page, pages, total, selectedIds, canPermanentlyDelete,
+  items, page, pages, total, selectedIds, canPermanentlyDelete, canRestore,
   onSelectionChange, onPageChange, onRestore, onPermanentlyDelete,
 }: ProductRecoveryBinProps) {
   const allSelected = items.length > 0 && items.every((item) => selectedIds.includes(item._id));
@@ -1954,12 +2094,12 @@ function ProductRecoveryBin({
       <p className="subtle">Deleted products from every category, subcategory, creator, and approval state appear here. Restore preserves saved approval and visibility unless the associated vendor account is inactive.</p>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <strong>Deleted products: {total}</strong>
-        <button className="button-primary" disabled={selectedIds.length === 0} onClick={() => onRestore(selectedIds)}>Restore selected ({selectedIds.length})</button>
+        {canRestore && <button className="button-primary" disabled={selectedIds.length === 0} onClick={() => onRestore(selectedIds)}>Restore selected ({selectedIds.length})</button>}
       </div>
       <div style={{ overflowX: "auto" }}>
         <table className="data-table">
           <thead><tr>
-            <th><input type="checkbox" aria-label="Select all products on this page" checked={allSelected} onChange={(event) => onSelectionChange(event.target.checked ? items.map((item) => item._id) : [])} /></th>
+            <th>{canRestore && <input type="checkbox" aria-label="Select all products on this page" checked={allSelected} onChange={(event) => onSelectionChange(event.target.checked ? items.map((item) => item._id) : [])} />}</th>
             <th>Product</th><th>Category</th><th>Added by</th><th>Deleted by</th><th>Deleted date</th><th>Approval / visibility</th><th>Actions</th>
           </tr></thead>
           <tbody>
@@ -1975,7 +2115,7 @@ function ProductRecoveryBin({
               const deletedByRole = item.deletedByRole ? ` (${item.deletedByRole.replace(/_/g, " ")})` : "";
               const imageUrl = item.images?.[0];
               return <tr key={item._id}>
-                <td><input type="checkbox" aria-label={`Select ${productName}`} checked={selectedIds.includes(item._id)} onChange={(event) => onSelectionChange(event.target.checked ? [...selectedIds, item._id] : selectedIds.filter((id) => id !== item._id))} /></td>
+                <td>{canRestore && <input type="checkbox" aria-label={`Select ${productName}`} checked={selectedIds.includes(item._id)} onChange={(event) => onSelectionChange(event.target.checked ? [...selectedIds, item._id] : selectedIds.filter((id) => id !== item._id))} />}</td>
                 <td><div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 180 }}>
                   {imageUrl ? <Image src={imageUrl} alt="" width={48} height={48} unoptimized style={{ objectFit: "contain", borderRadius: 4, background: "#f8f7f2" }} /> : <span className="subtle">No image</span>}
                   <strong>{productName}</strong>
@@ -1986,7 +2126,7 @@ function ProductRecoveryBin({
                 <td>{item.deletedAt ? new Date(item.deletedAt).toLocaleString() : "—"}</td>
                 <td>{item.approved === false ? "Pending approval" : "Approved"} · {item.deletedActive === true ? "Active before deletion" : "Inactive before deletion"}</td>
                 <td>
-                  <button className="inline-button" onClick={() => onRestore([item._id])}>Restore</button>
+                  {canRestore && <button className="inline-button" onClick={() => onRestore([item._id])}>Restore</button>}
                   {canPermanentlyDelete && <button className="inline-button" onClick={() => onPermanentlyDelete(item._id)}>Permanently delete</button>}
                 </td>
               </tr>;
@@ -2017,7 +2157,7 @@ type PaymentRow = {
 type PaymentMethodSetting = { method: string; label: string; enabled: boolean; accountNumber: string; accountName: string; instructions: string };
 type DeliveryConfigState = { deliveryChargeEnabled: boolean; insideDhakaCharge: number; outsideDhakaCharge: number; freeDeliveryEnabled: boolean; freeDeliveryThreshold: number };
 
-function ShippingPaymentSettings() {
+function ShippingPaymentSettings({ canEdit = true }: { canEdit?: boolean }) {
   const [delivery, setDelivery] = useState<DeliveryConfigState>({ deliveryChargeEnabled: true, insideDhakaCharge: 60, outsideDhakaCharge: 120, freeDeliveryEnabled: false, freeDeliveryThreshold: 5000 });
   const [methods, setMethods] = useState<PaymentMethodSetting[]>([
     { method: "COD", label: "Cash on Delivery", enabled: true, accountNumber: "", accountName: "", instructions: "" },
@@ -2080,6 +2220,7 @@ function ShippingPaymentSettings() {
   return <div className="stack">
     <div className="dashboard-card stack"><h3>Shipping / Delivery Settings (Regular customers)</h3><p className="subtle">সাধারণ কাস্টমারের চেকআউটের জন্য ডেলিভারি চার্জ নিয়ন্ত্রণ। হোলসেল/রিসেলার অর্ডার রিকোয়েস্টের নিয়ম অপরিবর্তিত।</p>
       {error && <p className="form-error">{error}</p>}{notice && <p className="form-success">{notice}</p>}
+      <fieldset disabled={!canEdit} style={{ display: "contents" }}>
       <div className="form-grid">
         <label className="field"><span>Free delivery for all orders</span><select value={delivery.deliveryChargeEnabled ? "off" : "on"} onChange={(e) => setDelivery({ ...delivery, deliveryChargeEnabled: e.target.value !== "on" })}><option value="off">Disabled (use area charges)</option><option value="on">Enabled (৳0 for every order)</option></select></label>
         <label className="field"><span>Inside Dhaka charge (৳)</span><input type="number" min={0} step={1} value={delivery.insideDhakaCharge} onChange={(e) => setDelivery({ ...delivery, insideDhakaCharge: Number(e.target.value || 0) })} /></label>
@@ -2088,9 +2229,11 @@ function ShippingPaymentSettings() {
         <label className="field"><span>Free delivery threshold (৳ order total ≥)</span><input type="number" min={0} step={1} value={delivery.freeDeliveryThreshold} onChange={(e) => setDelivery({ ...delivery, freeDeliveryThreshold: Number(e.target.value || 0) })} /></label>
       </div>
       <p className="subtle">Free delivery for all orders চালু থাকলে সব অর্ডারে ৳0; বন্ধ থাকলে ঢাকার ভেতর/বাইরের নির্ধারিত চার্জ প্রযোজ্য। Extra threshold চালু থাকলে নির্দিষ্ট সাবটোটালের ওপরে আলাদা ফ্রি ডেলিভারি প্রযোজ্য।</p>
+      </fieldset>
     </div>
 
     <div className="dashboard-card stack"><h3>Payment Methods (COD, bKash, Nagad, Rocket, Bank)</h3><p className="subtle">প্রতিটি মেথড Enable/Disable করুন এবং অ্যাকাউন্ট নম্বর/নির্দেশনা দিন। অ্যাকাউন্ট নম্বর না থাকলেও চেকআউটে অপশনটি ক্লিকেবল থাকবে।</p>
+      <fieldset disabled={!canEdit} style={{ display: "contents" }}>
       {methods.map((m, i) => <div key={m.method} className="form-card" style={{ width: "100%", marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}><strong>{m.method}</strong><label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={m.enabled} onChange={(e) => setMethods((cur) => cur.map((x, idx) => idx === i ? { ...x, enabled: e.target.checked } : x))} /> Enabled</label></div>
         <div className="form-grid" style={{ marginTop: 10 }}>
@@ -2100,12 +2243,13 @@ function ShippingPaymentSettings() {
           <label className="field wide"><span>Instructions (checkout-এ দেখাবে)</span><textarea value={m.instructions} onChange={(e) => setMethods((cur) => cur.map((x, idx) => idx === i ? { ...x, instructions: e.target.value } : x))} maxLength={1000} /></label>
         </div>
       </div>)}
-      <div><button className="button-primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving..." : "Save Shipping & Payment Settings"}</button></div>
+      {canEdit && <div><button className="button-primary" disabled={busy} onClick={() => void save()}>{busy ? "Saving..." : "Save Shipping & Payment Settings"}</button></div>}
+      </fieldset>
     </div>
   </div>;
 }
 
-function BkashPaymentsMonitor() {
+function BkashPaymentsMonitor({ canVerify = true }: { canVerify?: boolean }) {
   const [rows, setRows] = useState<PaymentRow[]>([]);
   const [status, setStatus] = useState("pending");
   const [method, setMethod] = useState("");
@@ -2192,7 +2336,7 @@ function BkashPaymentsMonitor() {
           <td>{row.paymentMethod === "BANK" ? (row.payment?.senderAccountInfo || row.payment?.senderNumber || "-") : (row.payment?.senderNumber || "-")}</td>
           <td>Tk {Number(row.payment?.amount ?? row.total ?? 0).toLocaleString("en-BD")}</td>
           <td>{row.payment?.status || "-"}{row.payment?.rejectReason ? ` - ${row.payment.rejectReason}` : ""}</td>
-          <td>{row.payment?.status === "pending" ? <>
+          <td>{row.payment?.status === "pending" && canVerify ? <>
             <button className="button-primary" disabled={busyId === row._id} onClick={() => void act(row._id, "verify")}>Verify</button>{" "}
             <button className="button-secondary" disabled={busyId === row._id} onClick={() => void act(row._id, "reject")}>Reject</button>
           </> : "-"}</td>

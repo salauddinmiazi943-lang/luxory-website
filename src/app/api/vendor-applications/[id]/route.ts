@@ -3,14 +3,14 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Order, Product, User, VendorApplication } from "@/lib/models";
-import { requirePermission, requireUser } from "@/lib/auth";
+import { hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const schema = z.object({ status: z.enum(["approved", "rejected"]) });
 type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Context) {
-  const access = await requirePermission("manage_vendors");
+  const access = await requireUser(["super_admin", "admin"]);
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);
@@ -20,6 +20,10 @@ export async function PATCH(request: Request, { params }: Context) {
     await connectDb();
     const application = await VendorApplication.findById(id);
     if (!application) return Response.json({ error: "Application not found" }, { status: 404 });
+    const applicationType = application.applicationType ?? "vendor";
+    const section = applicationType === "reseller" ? "reseller_applications"
+      : applicationType === "wholesaler" ? "wholesaler_applications" : "vendor_applications";
+    if (!hasAdminPermission(access.user, `${section}.manage`)) return Response.json({ error: "Forbidden" }, { status: 403 });
     application.status = parsed.data.status;
     let temporaryPassword: string | undefined;
     if (parsed.data.status === "approved") {
@@ -50,15 +54,20 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
-  const access = await requireUser(["super_admin"]);
+  const access = await requireUser(["super_admin", "admin"]);
   if ("error" in access) return access.error;
   try {
     const { id } = await params;
     if (!/^[a-f\d]{24}$/i.test(id)) return Response.json({ error: "Invalid application id" }, { status: 400 });
     await connectDb();
 
-    const application = await VendorApplication.findByIdAndDelete(id).lean();
+    const application = await VendorApplication.findById(id);
     if (!application) return Response.json({ error: "Application not found" }, { status: 404 });
+    const applicationType = application.applicationType ?? "vendor";
+    const section = applicationType === "reseller" ? "reseller_applications"
+      : applicationType === "wholesaler" ? "wholesaler_applications" : "vendor_applications";
+    if (!hasAdminPermission(access.user, `${section}.manage`)) return Response.json({ error: "Forbidden" }, { status: 403 });
+    await VendorApplication.deleteOne({ _id: application._id });
 
     let userAction: "none" | "deleted" | "suspended" = "none";
     if (application.status === "approved") {

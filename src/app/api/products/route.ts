@@ -2,7 +2,7 @@ import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Category, Product, User } from "@/lib/models";
 import type { SortOrder } from "mongoose";
-import { getSession, hasPermission, requireUser } from "@/lib/auth";
+import { getSession, hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, slugify, translated } from "@/lib/http";
 import { isValidQuantity, productUnits } from "@/lib/product-units";
 import { recordStockMovements } from "@/lib/stock-movements";
@@ -103,7 +103,12 @@ export async function GET(request: Request) {
       if ("error" in access) return access.error;
       session = access.user;
     }
-    const privileged = session && (session.role === "super_admin" || (session.role === "admin" && hasPermission(session, "manage_products")));
+    const privileged = session && (session.role === "super_admin" || (session.role === "admin"
+      && (session.adminPermissions !== undefined
+        ? hasAdminPermission(session, "products.view") || hasAdminPermission(session, "featured_products.view")
+        : hasAdminPermission(session, "products.view") || hasAdminPermission(session, "products.edit")
+          || hasAdminPermission(session, "products.delete") || hasAdminPermission(session, "products.approve")
+          || hasAdminPermission(session, "featured_products.view") || hasAdminPermission(session, "featured_products.edit"))));
     const filter: Record<string, unknown> = { deletedAt: { $exists: false } };
     if (privileged) {
       const owner = url.searchParams.get("vendor");
@@ -193,7 +198,7 @@ export async function POST(request: Request) {
   try {
     const result = await requireUser(["super_admin", "admin", "vendor"]);
     if ("error" in result) return result.error;
-    if (result.user.role !== "vendor" && !hasPermission(result.user, "manage_products")) return Response.json({ error: "Forbidden" }, { status: 403 });
+    if (result.user.role !== "vendor" && !hasAdminPermission(result.user, "products.add")) return Response.json({ error: "Forbidden" }, { status: 403 });
     const parsed = await readJson(request, productInput);
     if ("error" in parsed) return parsed.error;
     await connectDb();
@@ -231,26 +236,52 @@ export async function POST(request: Request) {
     const title = await translated(parsed.data.title);
     const description = await translated(parsed.data.description);
     const slugBase = slugify(title.en) || `product-${Date.now()}`;
-    const created = await Product.create({
-      ...parsed.data, variants: parsed.data.variants.map((variant) => ({
-        label: variant.label,
-        ...(variant.colorHex ? { colorHex: variant.colorHex.toUpperCase() } : {}),
-        price: variant.price,
-        ...(variant.originalPrice && variant.originalPrice > variant.price ? { originalPrice: variant.originalPrice } : {}),
-        stock: variant.stock,
-        ...(variant.sku?.trim() ? { sku: variant.sku.trim().toUpperCase() } : {}),
-        availability: variant.stock > 0 && variant.availability === "out_of_stock" ? "out_of_stock" : variant.stock > 0 ? variant.availability : "out_of_stock",
-        images: variant.images,
-        attributeValues: variant.attributeValues,
-      })),
-      title, description, slug: `${slugBase}-${Date.now().toString(36)}`,
-      vendor: result.user.role === "vendor" ? result.user.id : parsed.data.vendor,
-      createdBy: result.user.id,
-      createdByName: result.user.name,
-      createdByRole: result.user.role,
-      approved: result.user.role !== "vendor" || !vendorRequiresApproval,
-      active: result.user.role === "vendor" && vendorRequiresApproval ? false : parsed.data.active,
-    });
+    const adminAccount = result.user.role === "admin"
+      ? await User.findOne({ _id: result.user.id, role: "admin" }).select("maxProducts").lean()
+      : null;
+    let reservedAdminProductSlot = false;
+    if (typeof adminAccount?.maxProducts === "number") {
+      const reservation = await User.findOneAndUpdate(
+        {
+          _id: result.user.id,
+          role: "admin",
+          maxProducts: adminAccount.maxProducts,
+          productsAdded: { $lt: adminAccount.maxProducts },
+        },
+        { $inc: { productsAdded: 1 } },
+        { new: true },
+      ).select("_id").lean();
+      if (!reservation) return Response.json({ error: "Your sub-admin product limit has been reached" }, { status: 409 });
+      reservedAdminProductSlot = true;
+    }
+    let created;
+    try {
+      created = await Product.create({
+        ...parsed.data, variants: parsed.data.variants.map((variant) => ({
+          label: variant.label,
+          ...(variant.colorHex ? { colorHex: variant.colorHex.toUpperCase() } : {}),
+          price: variant.price,
+          ...(variant.originalPrice && variant.originalPrice > variant.price ? { originalPrice: variant.originalPrice } : {}),
+          stock: variant.stock,
+          ...(variant.sku?.trim() ? { sku: variant.sku.trim().toUpperCase() } : {}),
+          availability: variant.stock > 0 && variant.availability === "out_of_stock" ? "out_of_stock" : variant.stock > 0 ? variant.availability : "out_of_stock",
+          images: variant.images,
+          attributeValues: variant.attributeValues,
+        })),
+        title, description, slug: `${slugBase}-${Date.now().toString(36)}`,
+        vendor: result.user.role === "vendor" ? result.user.id : parsed.data.vendor,
+        createdBy: result.user.id,
+        createdByName: result.user.name,
+        createdByRole: result.user.role,
+        approved: result.user.role !== "vendor" || !vendorRequiresApproval,
+        active: result.user.role === "vendor" && vendorRequiresApproval ? false : parsed.data.active,
+      });
+    } catch (error) {
+      if (reservedAdminProductSlot) {
+        await User.updateOne({ _id: result.user.id, role: "admin" }, { $inc: { productsAdded: -1 } });
+      }
+      throw error;
+    }
     await recordStockMovements([{
       productId: created._id,
       productTitle: created.title?.en ?? "",

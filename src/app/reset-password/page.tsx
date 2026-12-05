@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { PasswordInput } from "@/components/password-input";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -150,10 +151,9 @@ function ResetPasswordForm() {
           </>}
           <div className="field">
             <label htmlFor="newPassword">New password</label>
-            <input
+            <PasswordInput
               id="newPassword"
               name="newPassword"
-              type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="new-password"
@@ -165,10 +165,9 @@ function ResetPasswordForm() {
           </div>
           <div className="field">
             <label htmlFor="confirmPassword">Confirm new password</label>
-            <input
+            <PasswordInput
               id="confirmPassword"
               name="confirmPassword"
-              type="password"
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               autoComplete="new-password"

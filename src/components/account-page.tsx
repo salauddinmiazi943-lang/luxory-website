@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/components/store-context";
+import { PasswordInput } from "@/components/password-input";
 
 type Account = { name: string; email: string; role: string; permissions?: string[] };
 type WalletPayload = { wallet: { balanceCoins: number; totalEarnedCoins: number; totalRedeemedCoins: number }; transactions: { _id: string; amount: number; type: string; description?: string; createdAt?: string }[] };
@@ -57,7 +58,7 @@ export function AccountPage() {
     {error && <p className="form-error">{error}</p>}
     {register && <div className="field"><label htmlFor="name">{t("fullName")}</label><input id="name" name="name" autoComplete="name" required minLength={2} maxLength={120} /></div>}
     <div className="field"><label htmlFor="email">{t("emailAddressLabel")}</label><input id="email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
-    <div className="field"><label htmlFor="password">{t("password")}</label><input id="password" name="password" type="password" autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 10 : 1} maxLength={128} />{register && <small className="subtle">{t("useTenCharacters")}</small>}</div>
+    <div className="field"><label htmlFor="password">{t("password")}</label><PasswordInput id="password" name="password" autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 10 : 1} maxLength={128} />{register && <small className="subtle">{t("useTenCharacters")}</small>}</div>
     <button className="button-primary" disabled={busy}>{busy ? "Please wait…" : register ? t("createAccount") : t("signIn")}</button>
     {!register && <p className="subtle"><Link href="/forgot-password" style={{ color: "var(--primary-bg)", fontWeight: 600 }}>Forgot Password?</Link></p>}
     <p className="subtle">{register ? t("alreadyAccount") : t("newAccount")} <button type="button" className="inline-button" onClick={() => { setError(""); setRegister(!register); }}>{register ? t("signIn") : t("createAccount")}</button></p>

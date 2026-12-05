@@ -9,7 +9,7 @@ type Req = { _id: string; requesterRole: "reseller" | "wholesaler"; requesterNam
 const STATUSES = ["new_request","discussion","price_negotiation","approved","rejected","order_confirmed","completed"] as const;
 const LABELS: Record<string, string> = { new_request: "New Request", discussion: "Discussion", price_negotiation: "Price Negotiation", approved: "Approved", rejected: "Rejected", order_confirmed: "Order Confirmed", completed: "Completed" };
 
-export function AdminTradeRequests({ roleFilter }: { roleFilter?: "reseller" | "wholesaler" } = {}) {
+export function AdminTradeRequests({ roleFilter, canManage = true }: { roleFilter?: "reseller" | "wholesaler"; canManage?: boolean } = {}) {
   const [items, setItems] = useState<Req[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -102,24 +102,24 @@ export function AdminTradeRequests({ roleFilter }: { roleFilter?: "reseller" | "
           <div><strong>চাহিদা/পণ্য:</strong><ul style={{ margin: "6px 0 0 18px" }}>{selected.items.map((it, i) => <li key={i}>{it.title} — পরিমাণ: {it.quantity} {it.unit || ""} {it.requestedVariant ? `(Variant: ${it.requestedVariant})` : ""}</li>)}</ul></div>
           {selected.customerMessage && <div><strong>ক্রেতার বার্তা:</strong><p style={{ margin: "4px 0 0" }}>{selected.customerMessage}</p></div>}
 
-          <div className="card" style={{ padding: 10, display: "grid", gap: 8 }}>
+          {canManage && <div className="card" style={{ padding: 10, display: "grid", gap: 8 }}>
             <strong>স্ট্যাটাস ও মূল্য আলোচনা (Negotiation)</strong>
             <label className="field">স্ট্যাটাস<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{STATUSES.map((s) => <option key={s} value={s}>{LABELS[s]}</option>)}</select></label>
             <label className="field">ডেলিভারি চার্জ (৳)<input type="number" min={0} step="0.01" value={form.proposedDeliveryCharge} onChange={(e) => setForm({ ...form, proposedDeliveryCharge: e.target.value })} /></label>
             <label className="field">প্রস্তাবিত/মোট মূল্য (৳)<input type="number" min={0} step="0.01" value={form.proposedTotal} onChange={(e) => setForm({ ...form, proposedTotal: e.target.value })} /></label>
             <label className="field">আলোচনা/নোট (Negotiation note)<textarea rows={3} value={form.negotiationNote} onChange={(e) => setForm({ ...form, negotiationNote: e.target.value })} maxLength={2000} /></label>
             <button type="button" className="button-secondary" disabled={busy} onClick={() => void saveUpdate()}>স্ট্যাটাস/প্রস্তাব সংরক্ষণ করুন</button>
-          </div>
+          </div>}
 
           <div><strong>কথোপকথনের ইতিহাস (Conversation)</strong>
             <div style={{ display: "grid", gap: 8, maxHeight: 300, overflow: "auto", padding: 8, border: "1px solid var(--line,#eaeaea)", borderRadius: 8, marginTop: 6 }}>
               {selected.messages.length === 0 ? <p className="subtle">কোনো মেসেজ নেই।</p> : selected.messages.map((m, i) => <div key={m._id ?? i} style={{ padding: 8, borderRadius: 8, background: m.senderRole === "admin" || m.senderRole === "super_admin" ? "var(--soft-bg,#f8f7f2)" : "#fff", border: "1px solid var(--line,#eaeaea)" }}><div style={{ fontSize: 12 }}><strong>{m.senderName}</strong> ({m.senderRole}) · {m.createdAt ? new Date(m.createdAt).toLocaleString() : ""}</div><div>{m.body}</div></div>)}
             </div>
           </div>
-          <div style={{ display: "grid", gap: 8 }}>
+          {canManage && <div style={{ display: "grid", gap: 8 }}>
             <textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={3} placeholder="ক্রেতাকে রিপ্লাই লিখুন…" maxLength={4000} />
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button type="button" className="button-primary" disabled={busy || !reply.trim()} onClick={() => void sendReply()}>রিপ্লাই পাঠান</button><button type="button" className="button-secondary" onClick={() => void markRead(selected._id)}>পড়া হয়েছে</button></div>
-          </div>
+          </div>}
         </div>}
       </div>
     </div>}

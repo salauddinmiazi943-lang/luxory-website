@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { AuditLog, Colour } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson, translated } from "@/lib/http";
 
 const schema = z.object({
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
     await connectDb();
     const showAll = new URL(request.url).searchParams.get("all") === "true";
     if (showAll) {
-      const access = await requirePermission("manage_categories");
+      const access = await requireAdminPermission("categories.view");
       if ("error" in access) return access.error;
       const items = await Colour.find({}).sort({ order: 1, name: 1 }).lean();
       return Response.json({ items });
@@ -37,7 +37,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.add");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);

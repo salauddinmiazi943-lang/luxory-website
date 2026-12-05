@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Order, Product, User, type AppRole } from "@/lib/models";
-import { hasPermission, requireUser } from "@/lib/auth";
+import { hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, clientKey, rateLimit, readJson } from "@/lib/http";
 import { createDeliveryAuditEntry } from "@/lib/delivery-audit";
 import { aggregateOrderStatus } from "@/lib/order-status";
@@ -72,7 +72,7 @@ async function confirmReturn(
   let saved: unknown;
   try {
     await session.withTransaction(async () => {
-      const order = await Order.findById(id).session(session);
+      const order = await Order.findOne({ _id: id, deletedAt: { $exists: false } }).session(session);
       if (!order) throw new DeliveryActionError("Order not found", 404);
       const receipt = order.delivery.returns.find((entry) => String(entry._id ?? "") === returnId);
       if (!receipt) throw new DeliveryActionError("Return receipt not found", 404);
@@ -131,7 +131,8 @@ async function confirmReturn(
 export async function POST(request: Request, { params }: Context) {
   const access = await requireUser(["super_admin", "admin", "vendor", "delivery_staff", "customer"]);
   if ("error" in access) return access.error;
-  const admin = access.user.role !== "vendor" && access.user.role !== "customer" && hasPermission(access.user, "manage_bookings");
+  const admin = access.user.role !== "vendor" && access.user.role !== "customer"
+    && hasAdminPermission(access.user, "customer_orders.manage");
   const deliveryActor = admin || access.user.role === "vendor" || access.user.role === "delivery_staff";
   try {
     const parsed = await readJson(request, schema);
@@ -170,7 +171,7 @@ export async function POST(request: Request, { params }: Context) {
       const item = await confirmReturn(id, action.returnId, action.condition, access.user);
       return Response.json({ item });
     }
-    const order = await Order.findOne(orderFilter);
+    const order = await Order.findOne({ ...orderFilter, deletedAt: { $exists: false } });
     if (!order) return Response.json({ error: "Order not found" }, { status: 404 });
     const actorId = access.user.id;
     const assignedToDeliveryStaff = access.user.role === "delivery_staff" && order.delivery.assignment?.assignedTo === actorId;
@@ -330,7 +331,11 @@ export async function POST(request: Request, { params }: Context) {
       const target = await User.findOne({
         _id: action.assignedTo,
         status: "active",
-        $or: [{ role: "vendor" }, { role: "admin", permissions: "manage_bookings" }],
+        $or: [
+          { role: "vendor" },
+          { role: "admin", adminSections: "manage_customer_orders" },
+          { role: "admin", adminSections: { $exists: false }, permissions: "manage_bookings" },
+        ],
       }).select("_id");
       if (!target) return Response.json({ error: "Assigned delivery actor is not active or eligible" }, { status: 400 });
       const line = order.items.find((item) => String(item.productId) === action.productId && String(item.variantId ?? "") === (action.variantId ?? ""));

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getSession, hasPermission, requireUser } from "@/lib/auth";
+import { getSession, hasAdminPermission, requireUser } from "@/lib/auth";
 import { clientKey, rateLimit } from "@/lib/http";
 
 export async function POST(request: Request) {
@@ -13,17 +13,22 @@ export async function POST(request: Request) {
     const access = await requireUser(["super_admin", "admin", "vendor", "customer", "reseller", "wholesaler"]);
     if ("error" in access) return access.error;
     if (purpose === "banner-media" && access.user.role !== "super_admin"
-      && (access.user.role !== "admin" || !hasPermission(access.user, "manage_banners"))) {
+      && (access.user.role !== "admin" || (!hasAdminPermission(access.user, "banners.add") && !hasAdminPermission(access.user, "banners.edit")))) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
     if (purpose === "offer-media" && access.user.role !== "super_admin"
-      && (access.user.role !== "admin" || !hasPermission(access.user, "manage_offers"))) {
+      && (access.user.role !== "admin" || (!hasAdminPermission(access.user, "offers.add") && !hasAdminPermission(access.user, "offers.edit")))) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
     if (["customer", "reseller", "wholesaler"].includes(access.user.role) && purpose !== "vendor-document" && purpose !== "product-review") {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
-    if (access.user.role === "admin" && !["manage_categories", "manage_banners", "manage_offers", "manage_products"].some((permission) => hasPermission(access.user, permission))) {
+    if (access.user.role === "admin"
+      && !["banner-media", "offer-media"].includes(String(purpose))
+      && !hasAdminPermission(access.user, "categories.add")
+      && !hasAdminPermission(access.user, "categories.edit")
+      && !hasAdminPermission(access.user, "products.add")
+      && !hasAdminPermission(access.user, "products.edit")) {
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }
   }

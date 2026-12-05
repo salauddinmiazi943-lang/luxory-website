@@ -2,7 +2,7 @@ import { z } from "zod";
 import mongoose from "mongoose";
 import { connectDb } from "@/lib/db";
 import { AuditLog, Category, Product } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, translated } from "@/lib/http";
 import { VARIANT_TEMPLATE_KEYS } from "@/lib/variant-templates";
 
@@ -63,7 +63,7 @@ async function isDescendant(parentId: string, candidateId: string) {
 }
 
 export async function PATCH(request: Request, { params }: Context) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.edit");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);
@@ -138,7 +138,7 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(request: Request, { params }: Context) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.delete");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, deleteSchema);

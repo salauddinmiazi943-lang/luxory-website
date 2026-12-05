@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { ProductContactSettings } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 import { SERVER_SITE_CONFIG } from "@/config/server";
 import { normalizeWhatsAppNumber } from "@/lib/product-contact";
@@ -47,7 +47,7 @@ export async function GET(request: Request) {
   try {
     const showAll = new URL(request.url).searchParams.get("all") === "true";
     if (showAll) {
-      const access = await requirePermission("manage_products");
+      const access = await requireAdminPermission("whatsapp_settings.view");
       if ("error" in access) return access.error;
     }
     await connectDb();
@@ -59,7 +59,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requirePermission("manage_products");
+  const access = await requireAdminPermission("whatsapp_settings.edit");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, settingsSchema);
@@ -86,7 +86,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE() {
-  const access = await requirePermission("manage_products");
+  const access = await requireAdminPermission("whatsapp_settings.edit");
   if ("error" in access) return access.error;
   try {
     await connectDb();

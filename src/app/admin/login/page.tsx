@@ -5,6 +5,7 @@ import Image from "next/image";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ShieldCheck, ArrowLeft, Home } from "lucide-react";
+import { PasswordInput } from "@/components/password-input";
 
 type Account = { id: string; name: string; email: string; role: string; permissions?: string[] };
 
@@ -146,10 +147,9 @@ function AdminLoginForm() {
 
           <div className="field">
             <label htmlFor="adminPassword">Password</label>
-            <input
+            <PasswordInput
               id="adminPassword"
               name="password"
-              type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"

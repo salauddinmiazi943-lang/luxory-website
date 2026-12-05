@@ -1,7 +1,7 @@
 ﻿import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { TradeOrderRequest } from "@/lib/models";
-import { requireUser } from "@/lib/auth";
+import { hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const itemSchema = z.object({
@@ -27,7 +27,12 @@ export async function GET() {
   try {
     await connectDb();
     if (access.user.role === "super_admin" || access.user.role === "admin") {
-      const items = await TradeOrderRequest.find().sort({ createdAt: -1 }).lean();
+      const allowedRoles = access.user.role === "super_admin" ? ["reseller", "wholesaler"] : [
+        ...(hasAdminPermission(access.user, "reseller_orders.view") ? ["reseller"] : []),
+        ...(hasAdminPermission(access.user, "wholesaler_orders.view") ? ["wholesaler"] : []),
+      ];
+      if (allowedRoles.length === 0) return Response.json({ error: "Forbidden" }, { status: 403 });
+      const items = await TradeOrderRequest.find({ requesterRole: { $in: allowedRoles } }).sort({ createdAt: -1 }).lean();
       return Response.json({ items });
     }
     if (access.user.role === "reseller" || access.user.role === "wholesaler") {

@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { AuditLog, Colour } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson, translated } from "@/lib/http";
 
 const schema = z.object({
@@ -24,7 +24,7 @@ function rgbFromHex(hex: string) {
 type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Context) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.edit");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);
@@ -78,7 +78,7 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.delete");
   if ("error" in access) return access.error;
   try {
     const { id } = await params;

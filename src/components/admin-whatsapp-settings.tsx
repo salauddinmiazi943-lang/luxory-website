@@ -26,7 +26,7 @@ function responseMobileNumbers(result: SettingsResponse) {
   return null;
 }
 
-export function AdminWhatsAppSettings() {
+export function AdminWhatsAppSettings({ canEdit = true }: { canEdit?: boolean }) {
   const [settings, setSettings] = useState<Settings>({ enabled: true, whatsappNumber: "", businessEmail: "", mobileNumbers: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -144,6 +144,7 @@ export function AdminWhatsAppSettings() {
   if (loading) return <p className="subtle">Loading WhatsApp settings…</p>;
 
   return <form className="admin-form" onSubmit={saveSettings}>
+    <fieldset disabled={!canEdit} style={{ display: "contents" }}>
     {error && <p className="form-error wide" role="alert">{error}</p>}
     {notice && <p className="form-success wide" role="status">{notice}</p>}
     <div className="field wide">
@@ -203,10 +204,11 @@ export function AdminWhatsAppSettings() {
       <small className="subtle">Customers can call these numbers. Use +880 followed by the Bangladesh number without its first 0. Up to 5 numbers; leave the list empty to hide mobile contact.</small>
     </div>
     <p className="subtle wide" role="status">WhatsApp contact is currently {settings.enabled ? "enabled" : "disabled"}.</p>
-    <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+    {canEdit && <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
       <button type="submit" className="button-primary" disabled={busy}>{busy ? "Saving…" : "Save contact settings"}</button>
       <button type="button" className="button-secondary" disabled={busy || (!settings.enabled && !settings.whatsappNumber.trim())} onClick={() => void toggleWhatsApp()}>{settings.enabled ? "Disable WhatsApp" : "Enable WhatsApp"}</button>
       <button type="button" className="button-secondary" disabled={busy || !settings.whatsappNumber.trim()} onClick={() => void deleteSettings()}>{busy ? "Working…" : "Delete WhatsApp number"}</button>
-    </div>
+    </div>}
+    </fieldset>
   </form>;
 }

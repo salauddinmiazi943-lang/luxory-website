@@ -17,8 +17,17 @@ export async function POST(request: Request) {
     if (!user || user.status !== "active" || !(await bcrypt.compare(parsed.data.password, user.passwordHash))) {
       return Response.json({ error: "Invalid email or password" }, { status: 401 });
     }
-    await createSession({ id: String(user._id), name: user.name, email: user.email, role: user.role, permissions: user.permissions ?? [] });
-    return Response.json({ user: { id: String(user._id), name: user.name, email: user.email, role: user.role, permissions: user.permissions } });
+    await createSession({
+      id: String(user._id), name: user.name, email: user.email, role: user.role,
+      permissions: user.permissions ?? [],
+      ...(user.adminSections ? { adminSections: user.adminSections } : {}),
+      ...(user.adminPermissions ? { adminPermissions: user.adminPermissions } : {}),
+    });
+    return Response.json({ user: {
+      id: String(user._id), name: user.name, email: user.email, role: user.role,
+      permissions: user.permissions, ...(user.adminSections ? { adminSections: user.adminSections } : {}),
+      ...(user.adminPermissions ? { adminPermissions: user.adminPermissions } : {}),
+    } });
   } catch (error) {
     return apiError(error);
   }

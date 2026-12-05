@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { AuditLog, Category } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const schema = z.object({
@@ -12,7 +12,7 @@ const schema = z.object({
 });
 
 export async function POST(request: Request) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.edit");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);

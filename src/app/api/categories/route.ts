@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { AuditLog, Category } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { hasAdminPermission, requireAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, slugify, translated } from "@/lib/http";
 import { VARIANT_TEMPLATE_KEYS } from "@/lib/variant-templates";
 
@@ -37,9 +37,14 @@ export async function GET(request: Request) {
     await connectDb();
     const showAll = new URL(request.url).searchParams.get("all") === "true";
     if (showAll) {
-      const access = await requirePermission("manage_categories");
+      const access = await requireUser(["super_admin", "admin"]);
       if ("error" in access) return access.error;
-      const items = await Category.find({}).sort({ order: 1, name: 1 }).lean();
+      const canViewCategories = hasAdminPermission(access.user, "categories.view");
+      const canSelectProductCategory = hasAdminPermission(access.user, "products.add")
+        || hasAdminPermission(access.user, "products.edit");
+      if (!canViewCategories && !canSelectProductCategory) return Response.json({ error: "Forbidden" }, { status: 403 });
+      const filter = canViewCategories ? {} : { active: true, archived: { $ne: true } };
+      const items = await Category.find(filter).sort({ order: 1, name: 1 }).lean();
       return Response.json({ items });
     }
     if (new URL(request.url).searchParams.get("publicAll") === "true") {
@@ -57,7 +62,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requirePermission("manage_categories");
+  const access = await requireAdminPermission("categories.add");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);

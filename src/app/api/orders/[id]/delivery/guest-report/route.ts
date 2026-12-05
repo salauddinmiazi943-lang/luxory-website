@@ -24,7 +24,7 @@ export async function POST(request: Request, { params }: Context) {
     const parsed = await readJson(request, schema);
     if ("error" in parsed) return parsed.error;
     await connectDb();
-    const order = await Order.findById(id).select("+delivery.accessKeyHash");
+    const order = await Order.findOne({ _id: id, deletedAt: { $exists: false } }).select("+delivery.accessKeyHash");
     if (!order || order.customer || !verifyDeliveryAccessKey(parsed.data.accessKey, order.delivery.accessKeyHash)) {
       return Response.json({ error: "Order or access key is invalid" }, { status: 404 });
     }

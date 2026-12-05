@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Offer } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, safeLink, translated } from "@/lib/http";
 
 const optionalLocalized = z.object({
@@ -22,7 +22,7 @@ const schema = z.object({
 type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Context) {
-  const access = await requirePermission("manage_offers");
+  const access = await requireAdminPermission("offers.edit");
   if ("error" in access) return access.error;
   try {
     const parsed = await readJson(request, schema);
@@ -42,7 +42,7 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
-  const access = await requirePermission("manage_offers");
+  const access = await requireAdminPermission("offers.delete");
   if ("error" in access) return access.error;
   try {
     const { id } = await params;

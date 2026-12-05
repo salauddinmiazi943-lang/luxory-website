@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { VendorApplication } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, clientKey, cloudinaryUrl, rateLimit, readJson } from "@/lib/http";
 
 const schema = z.object({
@@ -29,11 +29,28 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
-  const access = await requirePermission("manage_vendors");
+  const access = await requireUser(["super_admin", "admin"]);
   if ("error" in access) return access.error;
   try {
+    const applicationSections = {
+      vendor: hasAdminPermission(access.user, "vendor_applications.view"),
+      reseller: hasAdminPermission(access.user, "reseller_applications.view"),
+      wholesaler: hasAdminPermission(access.user, "wholesaler_applications.view"),
+    };
+    const allowedTypes = Object.entries(applicationSections)
+      .filter(([, allowed]) => allowed)
+      .map(([type]) => type);
+    if (access.user.role !== "super_admin" && allowedTypes.length === 0) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
+    }
     await connectDb();
-    const items = await VendorApplication.find().sort({ createdAt: -1 }).lean();
+    const filter = access.user.role === "super_admin" ? {} : {
+      $or: [
+        { applicationType: { $in: allowedTypes } },
+        ...(applicationSections.vendor ? [{ applicationType: { $exists: false } }] : []),
+      ],
+    };
+    const items = await VendorApplication.find(filter).sort({ createdAt: -1 }).lean();
     return Response.json({ items });
   } catch (error) {
     return apiError(error);

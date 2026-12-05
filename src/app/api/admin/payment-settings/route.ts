@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { connectDb } from "@/lib/db";
 import { PaymentMethodSetting } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const METHODS = ["COD", "BKASH", "NAGAD", "ROCKET", "BANK"] as const;
@@ -42,7 +42,7 @@ function merged(rows: Record<string, unknown>[]) {
 
 export async function GET() {
   try {
-    const access = await requirePermission("manage_bookings");
+    const access = await requireAdminPermission("shipping_payment.view");
     if ("error" in access) return access.error;
     await connectDb();
     const rows = await PaymentMethodSetting.find().lean();
@@ -54,7 +54,7 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   try {
-    const access = await requirePermission("manage_bookings");
+    const access = await requireAdminPermission("shipping_payment.edit");
     if ("error" in access) return access.error;
     const parsed = await readJson(request, patchSchema);
     if ("error" in parsed) return parsed.error;

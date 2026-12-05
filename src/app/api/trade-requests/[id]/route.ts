@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { TradeOrderRequest } from "@/lib/models";
-import { requireUser } from "@/lib/auth";
+import { hasAdminPermission, requireUser } from "@/lib/auth";
+import type { SessionUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 
 const statuses = ["new_request", "discussion", "price_negotiation", "approved", "rejected", "order_confirmed", "completed"] as const;
@@ -22,7 +23,21 @@ const patchSchema = z.object({
 });
 
 type Context = { params: Promise<{ id: string }> };
-function isAdmin(role: string) { return role === "admin" || role === "super_admin"; }
+function canManageRequest(user: SessionUser, requesterRole: string) {
+  if (user.role === "super_admin") return true;
+  if (user.role !== "admin") return false;
+  if (requesterRole === "reseller") return hasAdminPermission(user, "reseller_orders.manage");
+  if (requesterRole === "wholesaler") return hasAdminPermission(user, "wholesaler_orders.manage");
+  return false;
+}
+
+function canViewRequest(user: SessionUser, requesterRole: string) {
+  if (user.role === "super_admin") return true;
+  if (user.role !== "admin") return false;
+  if (requesterRole === "reseller") return hasAdminPermission(user, "reseller_orders.view");
+  if (requesterRole === "wholesaler") return hasAdminPermission(user, "wholesaler_orders.view");
+  return false;
+}
 
 export async function GET(_request: Request, { params }: Context) {
   const access = await requireUser();
@@ -33,7 +48,7 @@ export async function GET(_request: Request, { params }: Context) {
     await connectDb();
     const item = await TradeOrderRequest.findById(id).lean();
     if (!item) return Response.json({ error: "Not found" }, { status: 404 });
-    const admin = isAdmin(access.user.role);
+    const admin = canViewRequest(access.user, item.requesterRole);
     const owner = String(item.requester) === access.user.id && (access.user.role === "reseller" || access.user.role === "wholesaler");
     if (!admin && !owner) return Response.json({ error: "Forbidden" }, { status: 403 });
     return Response.json({ item });
@@ -51,7 +66,8 @@ export async function PATCH(request: Request, { params }: Context) {
     await connectDb();
     const item = await TradeOrderRequest.findById(id);
     if (!item) return Response.json({ error: "Not found" }, { status: 404 });
-    const admin = isAdmin(access.user.role);
+    const admin = canViewRequest(access.user, item.requesterRole);
+    const canManage = canManageRequest(access.user, item.requesterRole);
     const owner = String(item.requester) === access.user.id && (access.user.role === "reseller" || access.user.role === "wholesaler");
     if (!admin && !owner) return Response.json({ error: "Forbidden" }, { status: 403 });
 
@@ -64,6 +80,7 @@ export async function PATCH(request: Request, { params }: Context) {
     }
 
     if (parsed.data.action === "message") {
+      if (!canManage && !owner) return Response.json({ error: "Forbidden" }, { status: 403 });
       const body = (parsed.data.body ?? "").trim();
       if (!body) return Response.json({ error: "Message body is required" }, { status: 400 });
       (item.messages as unknown[]).push({ senderId: access.user.id, senderRole: access.user.role, senderName: access.user.name, body, readByAdmin: admin, readByRequester: owner, createdAt: new Date() });
@@ -74,7 +91,7 @@ export async function PATCH(request: Request, { params }: Context) {
     }
 
     if (parsed.data.action === "admin_update") {
-      if (!admin) return Response.json({ error: "Forbidden" }, { status: 403 });
+      if (!canManage) return Response.json({ error: "Forbidden" }, { status: 403 });
       if (parsed.data.status) item.status = parsed.data.status;
       if (parsed.data.negotiationNote !== undefined) item.negotiationNote = parsed.data.negotiationNote;
       if (parsed.data.proposedDeliveryCharge !== undefined) item.proposedDeliveryCharge = parsed.data.proposedDeliveryCharge;

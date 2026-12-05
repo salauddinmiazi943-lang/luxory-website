@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { ContactMessage } from "@/lib/models";
-import { requirePermission } from "@/lib/auth";
+import { requireAdminPermission } from "@/lib/auth";
 import { apiError, clientKey, rateLimit, readJson } from "@/lib/http";
 
 const schema = z.object({
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
-  const access = await requirePermission("view_messages");
+  const access = await requireAdminPermission("messages.view");
   if ("error" in access) return access.error;
   try {
     await connectDb();

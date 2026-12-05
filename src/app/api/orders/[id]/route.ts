@@ -1,7 +1,8 @@
 import { z } from "zod";
+import mongoose from "mongoose";
 import { connectDb } from "@/lib/db";
 import { Order, Product } from "@/lib/models";
-import { hasPermission, requireUser } from "@/lib/auth";
+import { hasAdminPermission, requireAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
 import { createDeliveryAuditEntry } from "@/lib/delivery-audit";
 import { aggregateOrderStatus } from "@/lib/order-status";
@@ -32,11 +33,13 @@ export async function GET(request: Request, { params }: Context) {
   try {
     await connectDb();
     const accessKey = new URL(request.url).searchParams.get("accessKey") ?? "";
-    const order = await Order.findOne(orderFilter).select(accessKey ? "+delivery.accessKeyHash" : "").lean();
+    const order = await Order.findOne({ ...orderFilter, deletedAt: { $exists: false } }).select(accessKey ? "+delivery.accessKeyHash" : "").lean();
     if (!order) return Response.json({ error: "Order not found" }, { status: 404 });
     const access = await requireUser(["super_admin","admin","vendor","customer"]).catch(() => null);
     const user = access && !("error" in access) ? access.user : null;
-    const admin = user && (user.role === "super_admin" || (user.role === "admin" && hasPermission(user, "manage_bookings")));
+    const admin = user && (user.role === "super_admin" || (user.role === "admin"
+      && (hasAdminPermission(user, "customer_orders.view") || hasAdminPermission(user, "customer_orders.manage")
+        || hasAdminPermission(user, "customer_orders.delete"))));
     const customerOwner = user?.role === "customer" && (String(order.customer ?? "") === user.id || Boolean(order.customerInfo?.email && order.customerInfo.email.toLowerCase() === user.email.toLowerCase()));
     const vendorOwner = user?.role === "vendor" && order.items.some((item) => String(item.vendorId ?? "") === user.id);
     const guestOwner = !order.customer && accessKey && verifyDeliveryAccessKey(accessKey, order.delivery?.accessKeyHash);
@@ -57,7 +60,7 @@ export async function GET(request: Request, { params }: Context) {
 export async function PATCH(request: Request, { params }: Context) {
   const access = await requireUser(["super_admin", "admin", "vendor"]);
   if ("error" in access) return access.error;
-  const admin = access.user.role !== "vendor" && hasPermission(access.user, "manage_bookings");
+  const admin = access.user.role !== "vendor" && hasAdminPermission(access.user, "customer_orders.manage");
   if (!admin && access.user.role !== "vendor") return Response.json({ error: "Forbidden" }, { status: 403 });
   try {
     const parsed = await readJson(request, schema);
@@ -69,7 +72,7 @@ export async function PATCH(request: Request, { params }: Context) {
     const orderFilter = orderIdFilter(id);
     if (!orderFilter) return Response.json({ error: "Invalid order id" }, { status: 400 });
     await connectDb();
-    const order = await Order.findOne(orderFilter);
+    const order = await Order.findOne({ ...orderFilter, deletedAt: { $exists: false } });
     if (!order) return Response.json({ error: "Order not found" }, { status: 404 });
     const previousStatus = order.status;
     const restock: { productId: string; variantId?: string; quantity: number; title: string; variantLabel: string }[] = [];
@@ -77,6 +80,7 @@ export async function PATCH(request: Request, { params }: Context) {
       if (order.items.some((item) => !canTransition(item.status, parsed.data.status))) {
         return Response.json({ error: "Order status cannot move backward or change after completion" }, { status: 409 });
       }
+
       if (parsed.data.status === "cancelled") {
         order.items.filter((item) => item.status !== "cancelled").forEach((item) => restock.push({ productId: String(item.productId), ...(item.variantId ? { variantId: String(item.variantId) } : {}), quantity: item.quantity, title: item.title, variantLabel: item.variantLabel ?? "" }));
       }
@@ -92,6 +96,7 @@ export async function PATCH(request: Request, { params }: Context) {
           updated = true;
         }
       }
+
       if (!updated) return Response.json({ error: "No eligible items found for this status change" }, { status: 409 });
       const statuses = order.items.map((item) => item.status);
       order.status = aggregateOrderStatus(statuses);
@@ -127,6 +132,37 @@ export async function PATCH(request: Request, { params }: Context) {
     return Response.json({ item: order });
   } catch (error) {
     console.error("PATCH /api/orders/[id] error:", error);
+    if (error instanceof Error && error.name === "VersionError") {
+      return Response.json({ error: "This order changed at the same time. Refresh and try again." }, { status: 409 });
+    }
+    return apiError(error);
+  }
+}
+
+export async function DELETE(_request: Request, { params }: Context) {
+  const access = await requireAdminPermission("customer_orders.delete");
+  if ("error" in access) return access.error;
+  try {
+    const { id } = await params;
+    const orderFilter = orderIdFilter(id);
+    if (!orderFilter) return Response.json({ error: "Invalid order id" }, { status: 400 });
+    await connectDb();
+    const order = await Order.findOne({ ...orderFilter, deletedAt: { $exists: false } });
+    if (!order) return Response.json({ error: "Order not found" }, { status: 404 });
+    order.deletedAt = new Date();
+    order.deletedBy = new mongoose.Types.ObjectId(access.user.id);
+    order.deletedByName = access.user.name;
+    order.deliveryAudit.push(createDeliveryAuditEntry(
+      String(order._id),
+      order.deliveryAudit.at(-1)?.hash ?? "",
+      access.user,
+      "order_removed_from_active_list",
+      `Order hidden from active lists by ${access.user.id}`,
+    ));
+    await order.save();
+    return Response.json({ success: true });
+  } catch (error) {
+    console.error("DELETE /api/orders/[id] error:", error);
     if (error instanceof Error && error.name === "VersionError") {
       return Response.json({ error: "This order changed at the same time. Refresh and try again." }, { status: 409 });
     }

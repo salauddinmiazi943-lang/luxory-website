@@ -2,7 +2,7 @@
 import mongoose from "mongoose";
 import { connectDb } from "@/lib/db";
 import { Order, Product, UserWallet, CoinTransaction, PaymentMethodSetting } from "@/lib/models";
-import { getSession, requirePermission, requireUser } from "@/lib/auth";
+import { getSession, hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, clientKey, rateLimit, readJson } from "@/lib/http";
 import { isValidQuantity } from "@/lib/product-units";
 import { discountPercent, resolveSimplePricing, resolveVariantPricing, roleMoq, roleUnitPrice } from "@/lib/pricing";
@@ -66,9 +66,12 @@ export async function GET() {
   try {
     await connectDb();
     if (access.user.role === "super_admin" || access.user.role === "admin") {
-      const access = await requirePermission("view_bookings");
-      if ("error" in access) return access.error;
-      const orders = await Order.find().sort({ createdAt: -1 }).populate("customer", "name email").lean();
+      if (!hasAdminPermission(access.user, "customer_orders.view")
+        && !hasAdminPermission(access.user, "customer_orders.manage")
+        && !hasAdminPermission(access.user, "customer_orders.delete")) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      const orders = await Order.find({ deletedAt: { $exists: false } }).sort({ createdAt: -1 }).populate("customer", "name email").lean();
       const items = orders.map((order) => ({
         ...order,
         deliveryAuditValid: verifyDeliveryAudit(String(order._id), order.deliveryAudit ?? []),
@@ -78,6 +81,7 @@ export async function GET() {
     }
     if (access.user.role === "vendor") {
       const orders = await Order.find({
+        deletedAt: { $exists: false },
         $or: [{ "items.vendorId": access.user.id }, { "delivery.handovers.assignedTo": access.user.id }],
       }).sort({ createdAt: -1 }).lean();
       const items = orders.map((order) => {
@@ -113,7 +117,7 @@ export async function GET() {
       return Response.json({ items });
     }
     if (access.user.role !== "customer") return Response.json({ error: "Forbidden" }, { status: 403 });
-    const orders = await Order.find({ $or: [{ customer: access.user.id }, { "customerInfo.email": access.user.email }] }).sort({ createdAt: -1 }).lean();
+    const orders = await Order.find({ deletedAt: { $exists: false }, $or: [{ customer: access.user.id }, { "customerInfo.email": access.user.email }] }).sort({ createdAt: -1 }).lean();
     const items = orders.map((order) => ({
       ...order,
       deliveryAudit: undefined,

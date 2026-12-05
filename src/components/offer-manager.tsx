@@ -37,7 +37,13 @@ const emptyProduct = (): OfferProduct => ({
   order: 0,
 });
 
-export function OfferManager({ legacyContent }: { legacyContent: React.ReactNode }) {
+export function OfferManager({ legacyContent, canView = true, canAdd = true, canEdit = true, canDelete = true }: {
+  legacyContent: React.ReactNode;
+  canView?: boolean;
+  canAdd?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+}) {
   const [categories, setCategories] = useState<OfferCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -53,6 +59,7 @@ export function OfferManager({ legacyContent }: { legacyContent: React.ReactNode
   const [uploadInfo, setUploadInfo] = useState("");
 
   useEffect(() => {
+    if (!canView) return;
     let active = true;
     async function loadCategories() {
       try {
@@ -68,7 +75,7 @@ export function OfferManager({ legacyContent }: { legacyContent: React.ReactNode
     }
     void loadCategories();
     return () => { active = false; };
-  }, []);
+  }, [canView]);
 
   async function saveCategory(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -250,12 +257,12 @@ export function OfferManager({ legacyContent }: { legacyContent: React.ReactNode
     if (saved) setNotice("Offer product deleted.");
   }
 
-  if (loading) return <p className="subtle">Loading offer menus…</p>;
+  if (canView && loading) return <p className="subtle">Loading offer menus…</p>;
 
   return <div className="offer-manager">
     {error && <p className="form-error" role="alert">{error}</p>}
     {notice && <p className="form-success" role="status">{notice}</p>}
-    <section className="card offer-category-create">
+    {canAdd && <section className="card offer-category-create">
       <h3>Add an offer menu / নতুন অফার মেনু</h3>
       <form className="admin-form" onSubmit={saveCategory}>
         <div className="field"><label htmlFor="offer-category-en">Menu name (English)</label><input id="offer-category-en" required maxLength={160} value={categoryName.en} onChange={(event) => setCategoryName((current) => ({ ...current, en: event.target.value }))} placeholder="Today's Offers" /></div>
@@ -263,17 +270,17 @@ export function OfferManager({ legacyContent }: { legacyContent: React.ReactNode
         <div className="field"><label htmlFor="offer-category-order">Menu order</label><input id="offer-category-order" type="number" value={categoryOrder} onChange={(event) => setCategoryOrder(Number(event.target.value) || 0)} /></div>
         <button type="submit" className="button-primary wide" disabled={busy}>Add menu</button>
       </form>
-    </section>
+    </section>}
 
     {categories.length === 0 && <p className="subtle">No offer menus yet. Add one above.</p>}
     {categories.map((category) => <section className="card offer-admin-category" key={category._id}>
       <div className="offer-admin-category-heading">
         <div><h3>{category.name.en || category.name.bn}</h3><p className="subtle">{category.products.length} product(s) · order {category.order} · {category.active ? "Active" : "Inactive"}</p></div>
         <div className="offer-admin-actions">
-          <button type="button" className="button-secondary" onClick={() => void editCategory(category)}>Edit menu</button>
-          <button type="button" className="button-secondary" onClick={() => void updateCategory(category._id, { active: !category.active })}>{category.active ? "Deactivate" : "Activate"}</button>
-          <button type="button" className="button-secondary" onClick={() => void deleteCategory(category)}>Delete menu</button>
-          <button type="button" className="button-primary" onClick={() => startProductEditor(category._id)}>Add product</button>
+          {canEdit && <><button type="button" className="button-secondary" onClick={() => void editCategory(category)}>Edit menu</button>
+          <button type="button" className="button-secondary" onClick={() => void updateCategory(category._id, { active: !category.active })}>{category.active ? "Deactivate" : "Activate"}</button></>}
+          {canDelete && <button type="button" className="button-secondary" onClick={() => void deleteCategory(category)}>Delete menu</button>}
+          {canAdd && <button type="button" className="button-primary" onClick={() => startProductEditor(category._id)}>Add product</button>}
         </div>
       </div>
       {category.products.length > 0 && <div className="offer-admin-product-list">
@@ -281,8 +288,8 @@ export function OfferManager({ legacyContent }: { legacyContent: React.ReactNode
           <strong>{product.title.en || product.title.bn}</strong>
           <span>{product.media.length} image/video · {product.active ? "Active" : "Inactive"}</span>
           <span className="offer-admin-product-actions">
-            <button type="button" className="inline-button" onClick={() => startProductEditor(category._id, product)}>Edit</button>
-            <button type="button" className="inline-button" onClick={() => void removeProduct(category, product)}>Delete</button>
+            {canEdit && <button type="button" className="inline-button" onClick={() => startProductEditor(category._id, product)}>Edit</button>}
+            {canDelete && <button type="button" className="inline-button" onClick={() => void removeProduct(category, product)}>Delete</button>}
           </span>
         </article>)}
       </div>}

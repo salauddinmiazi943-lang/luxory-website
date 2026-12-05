@@ -336,7 +336,7 @@ button {
   white-space: nowrap;
   overflow: hidden;
   line-height: 1.4;
-  animation: announcement-marquee 14s linear infinite;
+  animation: announcement-marquee 60s linear infinite;
   will-change: transform;
 }
 .announcement-group {
@@ -2087,6 +2087,36 @@ button {
   font-size: 12px;
   background: var(--white);
 }
+.password-input-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.password-input-wrap > input {
+  padding-right: 54px;
+}
+.password-visibility-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.password-visibility-toggle:hover {
+  background: rgba(0, 0, 0, .06);
+}
+.password-visibility-toggle:focus-visible {
+  outline: 2px solid var(--primary-bg);
+  outline-offset: -2px;
+}
 .application-field-control {
   position: relative;
 }
@@ -3747,6 +3777,15 @@ button {
   font-size: 11px;
   cursor: pointer;
 }
+.permission-option span {
+  display: grid;
+  gap: 3px;
+}
+.permission-option small {
+  color: #788493;
+  font-size: 10px;
+  line-height: 1.4;
+}
 .admin-form>.button-primary.wide {
   min-height: 46px;
   border-radius: 7px;
@@ -5017,6 +5056,23 @@ html[lang="bn"] .newsletter-form input {
 html[lang="bn"] .footer-main a, html[lang="bn"] .footer-main p {
   font-size: 14px;
   line-height: 1.7;
+}
+@media (max-width: 650px) {
+  .footer-main h3 {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .footer-about>p,
+  .footer-main>div>p,
+  .footer-main>div:not(:first-child) a,
+  .footer-main>div:not(:first-child) p {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .copyright {
+    font-size: 12px;
+    line-height: 1.5;
+  }
 }
 html[lang="bn"] .hero-slider-title {
   font-size: clamp(22px, 3.2vw, 40px);

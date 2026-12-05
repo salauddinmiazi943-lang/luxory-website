@@ -4,9 +4,14 @@ import { connectDb } from "@/lib/db";
 import { User } from "@/lib/models";
 import { requireUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
-import { ADMIN_PERMISSIONS } from "@/lib/permissions";
+import { ADMIN_PERMISSIONS, ADMIN_SECTIONS, isAdminPermissionKey } from "@/lib/permissions";
 
-const schema = z.object({ status: z.enum(["active", "inactive"]).optional(), permissions: z.array(z.enum(ADMIN_PERMISSIONS)).optional() });
+const schema = z.object({
+  status: z.enum(["active", "inactive"]).optional(),
+  permissions: z.array(z.enum(ADMIN_PERMISSIONS)).optional(),
+  adminSections: z.array(z.enum(ADMIN_SECTIONS)).optional(),
+  adminPermissions: z.array(z.string().refine(isAdminPermissionKey, "Unknown admin permission")).optional(),
+}).refine((value) => Object.keys(value).length > 0, "Provide a status or permissions");
 type Context = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Context) {

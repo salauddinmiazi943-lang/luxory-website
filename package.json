@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:permissions": "node --import tsx --test tests/permissions.test.ts",
     "seed": "node --env-file=.env.local --import tsx scripts/seed.ts",
     "migrate:employee-id-index:staging": "node --env-file=.env.staging.local --import tsx scripts/migrations/employee-id-unique-index.ts"
   },
