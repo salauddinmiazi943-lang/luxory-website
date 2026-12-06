@@ -2,9 +2,12 @@ import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Announcement } from "@/lib/models";
 import { requireAdminPermission } from "@/lib/auth";
-import { apiError, readJson, safeLink, translated } from "@/lib/http";
+import { apiError, readJson, safeLink } from "@/lib/http";
 
-const localized = z.object({ en: z.string().trim().min(1).max(500), bn: z.string().trim().max(500).optional() });
+const localized = z.object({
+  en: z.string().trim().max(500).optional(),
+  bn: z.string().trim().max(500).optional(),
+}).refine((title) => Boolean(title.en || title.bn), "Enter an announcement in English or Bangla");
 const schema = z.object({
   title: localized,
   link: safeLink().default("/products"),
@@ -23,14 +26,12 @@ export async function GET(request: Request) {
       if ("error" in access) return access.error;
     }
     const now = new Date();
-    const items = await Announcement.find({
+    const items = await Announcement.find(showAll ? {} : {
       active: true,
-      ...(showAll ? {} : {
-        $and: [
-          { $or: [{ startDate: { $exists: false } }, { startDate: null }, { startDate: { $lte: now } }] },
-          { $or: [{ endDate: { $exists: false } }, { endDate: null }, { endDate: { $gte: now } }] },
-        ],
-      }),
+      $and: [
+        { $or: [{ startDate: { $exists: false } }, { startDate: null }, { startDate: { $lte: now } }] },
+        { $or: [{ endDate: { $exists: false } }, { endDate: null }, { endDate: { $gte: now } }] },
+      ],
     }).sort({ order: 1, createdAt: -1 }).lean();
     return Response.json({ items });
   } catch (error) {
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
     await connectDb();
     const item = await Announcement.create({
       ...parsed.data,
-      title: await translated(parsed.data.title),
+      title: parsed.data.title,
     });
     return Response.json({ item }, { status: 201 });
   } catch (error) {

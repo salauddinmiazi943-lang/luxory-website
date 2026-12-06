@@ -2,18 +2,16 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useStore } from "@/components/store-context";
 
 type Announcement = {
   _id: string;
-  title: { en: string; bn?: string };
+  title: { en?: string; bn?: string };
   link: string;
   active?: boolean;
   order?: number;
 };
 
 export function AnnouncementBar() {
-  const { locale } = useStore();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
 
   useEffect(() => {
@@ -28,7 +26,12 @@ export function AnnouncementBar() {
   }, []);
 
   if (announcements.length === 0) return null;
-  const displayAnnouncements = announcements;
+  const displayAnnouncements = announcements.flatMap((item) => {
+    const titles = [item.title?.en?.trim(), item.title?.bn?.trim()]
+      .filter((title): title is string => Boolean(title));
+    return titles.map((title, languageIndex) => ({ item, title, languageIndex }));
+  });
+  if (displayAnnouncements.length === 0) return null;
   // একটি group-কে এতটুকু চওড়া করুন যাতে পুরো bar ভরে যায় — নাহলে খুব কম item হলে
   // লেখাগুলোর মাঝখানে ফাঁকা জায়গা দেখায় এবং scroll-টা এলোমেলো লাগে।
   const minItems = 6;
@@ -41,11 +44,10 @@ export function AnnouncementBar() {
         <div className="announcement-track" aria-live="off">
           {[0, 1].map((copy) => (
             <div className="announcement-group" key={copy} aria-hidden={copy === 1 || undefined}>
-              {fill.map((item, index) => {
-                const title = item.title?.[locale] ?? item.title.en ?? "";
+              {fill.map(({ item, title, languageIndex }, index) => {
                 return (
                   <Link
-                    key={`${copy}-${item._id}-${index}`}
+                    key={`${copy}-${item._id}-${languageIndex}-${index}`}
                     href={item.link || "/products"}
                     className="announcement-item"
                     aria-label={title}

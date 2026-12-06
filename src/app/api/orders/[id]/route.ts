@@ -48,6 +48,7 @@ export async function GET(request: Request, { params }: Context) {
       _id: String(order._id), status: order.status, subtotal: order.subtotal, deliveryCharge: order.deliveryCharge, total: order.total, paymentMethod: order.paymentMethod, createdAt: (order as { createdAt?: Date }).createdAt,
       items: order.items.map((item) => ({ title: item.title, variantLabel: item.variantLabel, unit: item.unit, quantity: item.quantity, originalPrice: item.originalPrice, unitPrice: item.unitPrice, discountPercent: item.discountPercent, lineTotal: item.lineTotal, status: item.status })),
       customerInfo: order.customerInfo ? { name: order.customerInfo.name, phone: order.customerInfo.phone, division: order.customerInfo.division, district: order.customerInfo.district, upazila: order.customerInfo.upazila, union: order.customerInfo.union, area: order.customerInfo.area, address: order.customerInfo.address } : undefined,
+      delivery: order.delivery ? { progress: order.delivery.progress, deliveredAt: order.delivery.deliveredAt } : undefined,
     };
     return Response.json({ item: safe });
   } catch (error) {

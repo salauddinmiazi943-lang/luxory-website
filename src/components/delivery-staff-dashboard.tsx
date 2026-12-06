@@ -348,7 +348,7 @@ export function DeliveryStaffDashboard() {
       <div className="delivery-tracking-heading">
         <div>
           <h2>Live location & delivery map</h2>
-          <p className="subtle">After you sign in, your browser asks for location permission. If allowed, authorized admins can see your current location while this dashboard is open; updates are sent about every 10 seconds. Sharing stops when you stop it, navigate away, or sign out.</p>
+          <p className="subtle">After you sign in, your browser asks for location permission. If allowed, authorized admins and customers whose orders are assigned to you can see your current location while this dashboard is open; updates are sent about every 10 seconds. Sharing stops when you stop it, navigate away, or sign out.</p>
         </div>
         {trackingEnabled
           ? <button className="button-secondary" type="button" onClick={() => void stopLocationTracking()}>Stop sharing</button>

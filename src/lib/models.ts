@@ -690,8 +690,13 @@ const offerCategorySchema = new Schema({
 export const OfferCategory: Model<OfferCategoryRecord> = (models.OfferCategory as Model<OfferCategoryRecord> | undefined)
   || model<OfferCategoryRecord>("OfferCategory", offerCategorySchema);
 
+const announcementTitleSchema = new Schema({
+  en: { type: String, trim: true, maxlength: 500 },
+  bn: { type: String, trim: true, maxlength: 500 },
+}, { _id: false });
+
 const announcementSchema = new Schema({
-  title: { type: localized, required: true },
+  title: { type: announcementTitleSchema, required: true },
   link: { type: String, default: "/products" },
   active: { type: Boolean, default: true, index: true },
   order: { type: Number, default: 0 },

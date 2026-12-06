@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore } from "@/components/store-context";
+import { CustomerOrderTracking } from "@/components/customer-order-tracking";
 import { unitLabel } from "@/lib/product-units";
 
 type Order = {
@@ -15,18 +16,6 @@ type Order = {
   };
 };
 
-function deliveryProgressLabel(progress: string, locale: string) {
-  const labels: Record<string, { en: string; bn: string }> = {
-    assigned: { en: "Assigned", bn: "বরাদ্দ করা হয়েছে" },
-    picked_up: { en: "Picked up", bn: "পণ্য নেওয়া হয়েছে" },
-    out_for_delivery: { en: "Out for delivery", bn: "ডেলিভারির পথে" },
-    delivered: { en: "Delivered", bn: "ডেলিভারি সম্পন্ন" },
-    failed: { en: "Delivery failed", bn: "ডেলিভারি ব্যর্থ" },
-  };
-  const label = labels[progress];
-  return label ? (locale === "bn" ? label.bn : label.en) : progress.replaceAll("_", " ");
-}
-
 export function OrdersPage() {
   const { locale, t } = useStore();
   const [orders, setOrders] = useState<Order[]>([]);
@@ -35,11 +24,39 @@ export function OrdersPage() {
   const [notice, setNotice] = useState("");
   const [reportError, setReportError] = useState("");
   useEffect(() => {
-    fetch("/api/orders").then(async (response) => {
-      const result = await response.json() as { items?: Order[]; error?: string };
-      if (!response.ok) throw new Error(result.error || "Sign in to view your orders");
-      setOrders(result.items ?? []);
-    }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load orders")).finally(() => setLoading(false));
+    let active = true;
+    let loaded = false;
+    let timer = 0;
+    const refresh = async () => {
+      try {
+        const response = await fetch("/api/orders", { cache: "no-store" });
+        const result = await response.json() as { items?: Order[]; error?: string };
+        if (!response.ok) throw new Error(result.error || "Sign in to view your orders");
+        if (active) {
+          setOrders(result.items ?? []);
+          setError("");
+          setReportError("");
+        }
+        return true;
+      } catch (reason) {
+        if (active) {
+          const message = reason instanceof Error ? reason.message : "Could not load orders";
+          if (loaded) setReportError(message);
+          else setError(message);
+        }
+        return false;
+      } finally {
+        if (active) setLoading(false);
+        loaded = true;
+      }
+    };
+    void refresh().then((succeeded) => {
+      if (active && succeeded) timer = window.setInterval(() => { void refresh(); }, 15_000);
+    });
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
   async function markNotificationsRead(orderId: string) {
     const response = await fetch(`/api/orders/${orderId}/delivery`, {
@@ -90,6 +107,6 @@ export function OrdersPage() {
     {notice && <p className="form-success" role="status">{notice}</p>}
     {reportError && <p className="form-error" role="alert">{reportError}</p>}
     {error && !loading && <p className="form-error" role="alert">{error}</p>}
-    {loading ? <p>{t("loading")}</p> : error ? <div className="form-card"><p className="form-error">{error}</p><Link className="button-primary" href="/account">{t("signIn")}</Link></div> : orders.length ? <div className="dashboard-card"><table className="data-table"><thead><tr><th>{t("order")}</th><th>{t("products")} / delivery status</th><th>{t("date")}</th><th>{t("total")}</th><th>{t("status")}</th><th>Delivery help</th></tr></thead><tbody>{orders.map((order) => <tr key={order._id}><td>#{order._id.slice(-8).toUpperCase()}</td><td><div className="customer-order-items">{order.items.map((item, index) => <div key={`${item.productId ?? item.title}:${item.variantId ?? index}`}><strong>{item.title}{item.variantLabel ? ` (${item.variantLabel})` : ""}</strong><span>× {item.quantity.toLocaleString("en-BD")} {unitLabel(item.unit, locale)} · ৳{item.unitPrice.toLocaleString("en-BD")} each{item.originalPrice && item.originalPrice>item.unitPrice ? ` (was ৳${item.originalPrice.toLocaleString("en-BD")}${item.discountPercent ? `, ${item.discountPercent}% off` : ""})` : ""}</span><span className="status-pill">{item.status}</span></div>)}</div></td><td>{new Date(order.createdAt).toLocaleDateString()}</td><td>৳{order.total.toLocaleString("en-BD")}<br/><small className="subtle">Products: ৳{Number(order.subtotal ?? order.items.reduce((sum,item)=>sum+item.unitPrice*item.quantity,0)).toLocaleString("en-BD")} · Delivery: ৳{Number(order.deliveryCharge ?? 0).toLocaleString("en-BD")}</small></td><td><span className="status-pill">{order.status}</span>{order.delivery?.progress && <span className="delivery-meta">Delivery progress: {deliveryProgressLabel(order.delivery.progress, locale)}</span>}{order.delivery?.deliveredAt && <span className="delivery-meta">Latest delivery update {new Date(order.delivery.deliveredAt).toLocaleString()}</span>}{order.delivery?.verificationStatus && order.delivery.verificationStatus !== "not_required" && <span className="delivery-meta">Verification: {order.delivery.verificationStatus}</span>}{order.delivery?.notifications?.map((notification) => <span className="delivery-meta" key={notification.createdAt}>{notification.message}</span>)}{order.delivery?.notifications?.some((notification) => !notification.readAt) && <button className="inline-button" onClick={() => void markNotificationsRead(order._id)}>Mark notifications read</button>}</td><td>{order.items.some((item) => ["shipped", "delivered", "failed"].includes(item.status)) && <button className="inline-button" onClick={() => void reportDelivery(order._id)}>Report a delivery issue</button>}{order.delivery?.reports?.filter((report) => report.status === "open").map((report) => <span className="delivery-meta" key={report.createdAt}>Report under review: {report.reason}</span>)}</td></tr>)}</tbody></table></div> : <div className="form-card"><p>{t("noOrders")}</p><Link className="button-primary" href="/products">{t("startShopping")}</Link></div>}
+    {loading ? <p>{t("loading")}</p> : error ? <div className="form-card"><p className="form-error">{error}</p><Link className="button-primary" href="/account">{t("signIn")}</Link></div> : orders.length ? <div className="dashboard-card"><table className="data-table"><thead><tr><th>{t("order")}</th><th>{t("products")} / delivery status</th><th>{t("date")}</th><th>{t("total")}</th><th>{t("status")}</th><th>Delivery help</th></tr></thead><tbody>{orders.map((order) => <tr key={order._id}><td>#{order._id.slice(-8).toUpperCase()}</td><td><div className="customer-order-items">{order.items.map((item, index) => <div key={`${item.productId ?? item.title}:${item.variantId ?? index}`}><strong>{item.title}{item.variantLabel ? ` (${item.variantLabel})` : ""}</strong><span>× {item.quantity.toLocaleString("en-BD")} {unitLabel(item.unit, locale)} · ৳{item.unitPrice.toLocaleString("en-BD")} each{item.originalPrice && item.originalPrice>item.unitPrice ? ` (was ৳${item.originalPrice.toLocaleString("en-BD")}${item.discountPercent ? `, ${item.discountPercent}% off` : ""})` : ""}</span><span className="status-pill">{item.status}</span></div>)}</div></td><td>{new Date(order.createdAt).toLocaleDateString()}</td><td>৳{order.total.toLocaleString("en-BD")}<br/><small className="subtle">Products: ৳{Number(order.subtotal ?? order.items.reduce((sum,item)=>sum+item.unitPrice*item.quantity,0)).toLocaleString("en-BD")} · Delivery: ৳{Number(order.deliveryCharge ?? 0).toLocaleString("en-BD")}</small></td><td><CustomerOrderTracking orderId={order._id} status={order.status} progress={order.delivery?.progress} />{order.delivery?.deliveredAt && <span className="delivery-meta">Latest delivery update {new Date(order.delivery.deliveredAt).toLocaleString()}</span>}{order.delivery?.verificationStatus && order.delivery.verificationStatus !== "not_required" && <span className="delivery-meta">Verification: {order.delivery.verificationStatus}</span>}{order.delivery?.notifications?.map((notification) => <span className="delivery-meta" key={notification.createdAt}>{notification.message}</span>)}{order.delivery?.notifications?.some((notification) => !notification.readAt) && <button className="inline-button" onClick={() => void markNotificationsRead(order._id)}>Mark notifications read</button>}</td><td>{order.items.some((item) => ["shipped", "delivered", "failed"].includes(item.status)) && <button className="inline-button" onClick={() => void reportDelivery(order._id)}>Report a delivery issue</button>}{order.delivery?.reports?.filter((report) => report.status === "open").map((report) => <span className="delivery-meta" key={report.createdAt}>Report under review: {report.reason}</span>)}</td></tr>)}</tbody></table></div> : <div className="form-card"><p>{t("noOrders")}</p><Link className="button-primary" href="/products">{t("startShopping")}</Link></div>}
   </div>;
 }

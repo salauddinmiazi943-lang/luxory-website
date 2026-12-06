@@ -116,7 +116,8 @@ export function ProductDetail({ slug }: { slug: string }) {
 
   const id = product._id ?? product.slug;
   const name = product.title[locale] || product.title.en;
-  const description = product.description?.[locale] || product.description?.en || "";
+  const descriptionEn = product.description?.en?.trim() || "";
+  const descriptionBn = product.description?.bn?.trim() || descriptionEn;
   const images = (product.images ?? []).filter((url) => url.startsWith("https://res.cloudinary.com/"));
   const image = images[selectedImageIndex] ?? images[0] ?? "";
   const unit = product.unit ?? "piece";
@@ -213,7 +214,10 @@ export function ProductDetail({ slug }: { slug: string }) {
           {pricing.discountPercent > 0 ? <del style={{ color: "var(--muted)", fontSize: 15 }}>{formatBdt(pricing.original)}</del> : null}
           {pricing.discountPercent > 0 ? <span className="sale-tag" style={{ position: "static" }}>{pricing.discountPercent}% OFF</span> : null}
         </div>
-        <p>{description}</p>
+        {descriptionEn && <div className="product-description">
+          <p><strong>English:</strong> {descriptionEn}</p>
+          {descriptionBn && <p><strong>বাংলা:</strong> {descriptionBn}</p>}
+        </div>}
         {hasVariants && <div className="product-option-field">
           <p className="product-option-label">{hasColorVariants ? t("productColorVariant") : t("productOption")}</p>
           <div className="product-variant-options" role="group" aria-label={hasColorVariants ? t("productColorVariant") : t("productOption")}>

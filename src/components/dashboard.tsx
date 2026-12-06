@@ -1253,7 +1253,6 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         <h2 style={{ margin: 0, fontSize: 16 }}>
           {tab === "Offers" ? "নতুন অফার যোগ করুন / Add New Offer" : "নতুন ঘোষণা যোগ করুন / Add New Announcement"}
         </h2>
-        {tab === "Announcements" && <p className="subtle">এখানে যোগ করা সক্রিয় লেখাগুলোই শুধু উপরের চলমান বারে দেখা যাবে। অফার, ব্যানার ও অন্য কনটেন্ট আলাদা থাকবে। / Only active messages added here appear in the top scrolling bar. Offers, banners, and other content stay separate.</p>}
         <div className="simple-content-form">
           <div>
             <label className="form-label" htmlFor="offer-title-en">{tab === "Announcements" ? "উপরের চলমান বারের লেখা (ইংরেজি) / Scrolling bar text (English)" : "শিরোনাম (ইংরেজি) / Title (English)"}</label>
@@ -1299,7 +1298,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               </div>
             </>
           )}
-          <div>
+          {tab === "Offers" && <div>
             <label className="form-label" htmlFor="offer-link">লিংক / Link</label>
             <input
               id="offer-link"
@@ -1308,7 +1307,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               onChange={(e) => setNewOffer({ ...newOffer, link: e.target.value })}
               placeholder="/products?discounted=true"
             />
-          </div>
+          </div>}
           {tab === "Offers" && <div>
             <label className="form-label" htmlFor="offer-image">ছবির URL (Cloudinary) / Image URL (Cloudinary)</label>
             <input
@@ -1319,7 +1318,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               placeholder="ছবির URL দিন / Enter image URL"
             />
           </div>}
-          <div>
+          {tab === "Offers" && <div>
             <label className="form-label" htmlFor="offer-order">সাজানোর ক্রম / Sort Order</label>
             <input
               id="offer-order"
@@ -1328,8 +1327,8 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               value={newOffer.order}
               onChange={(e) => setNewOffer({ ...newOffer, order: Number(e.target.value) || 0 })}
             />
-          </div>
-          <div>
+          </div>}
+          {tab === "Offers" && <div>
             <label className="form-label" htmlFor="offer-active">সক্রিয় থাকবে? / Active?</label>
             <select
               id="offer-active"
@@ -1340,12 +1339,16 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
               <option value="true">হ্যাঁ / Yes</option>
               <option value="false">না / No</option>
             </select>
-          </div>
+          </div>}
           <div className="simple-content-actions">
             <button
               type="button"
               className="button-primary"
               onClick={async () => {
+                if (tab === "Announcements" && !newOffer.title.en.trim() && !newOffer.title.bn.trim()) {
+                  setError("বাংলা অথবা English—যেকোনো এক ঘরে ঘোষণা লিখুন / Enter the announcement in either Bangla or English");
+                  return;
+                }
                 if (tab === "Offers" && newOffer.image.trim() && !/^https:\/\/res\.cloudinary\.com\/[^/]+\//i.test(newOffer.image.trim())) {
                   setError("একটি বৈধ Cloudinary image URL দিন / Enter a valid Cloudinary image URL");
                   return;
@@ -1354,10 +1357,12 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
                   const response = await fetch(endpoint, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(newOffer),
+                    body: JSON.stringify(tab === "Announcements"
+                      ? { title: { en: newOffer.title.en.trim(), bn: newOffer.title.bn.trim() } }
+                      : newOffer),
                   });
                   const result = await response.json() as { item?: Item; error?: string };
-                  if (!response.ok) throw new Error(result.error || "অফার সেভ হয়নি / Could not save the offer");
+                  if (!response.ok) throw new Error(result.error || (tab === "Announcements" ? "Could not save the announcement" : "অফার সেভ হয়নি / Could not save the offer"));
                   if (!result.item?._id) throw new Error("সেভ নিশ্চিত করা যায়নি; তালিকা রিফ্রেশ করে দেখুন / Save could not be confirmed; refresh the list");
                   setShowAddForm(false);
                   setNewOffer({
@@ -1384,7 +1389,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         </div>
       </section>
     )}
-    {isSimpleTab && !showAddForm && (
+    {isSimpleTab && !showAddForm && (tab !== "Announcements" || can("announcements.add")) && (
       <div className="simple-content-toolbar">
         <button
           type="button"
@@ -1403,10 +1408,11 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       onClose={() => setEditingProduct(null)}
       onSave={(body) => update(`/api/products/${editingProduct._id}`, "PATCH", body)}
     />}
-    <table className="data-table"><thead><tr><th>{tab === "Announcements" ? "Scrolling bar message" : "Name"}</th>{tab === "Offers" && <><th>Subtitle</th><th>Link</th><th>Order</th></>}{tab === "Announcements" && <><th>Link</th><th>Order</th></>}{(tab === "Products" || tab === "My products" || tab === "Featured products") && <><th>Category / options</th><th>Price</th><th>Featured</th></>}<th>Status</th>{tab === "Products" && <th>Approval</th>}<th>Actions</th></tr></thead><tbody>{items.map((item) => {
+    <table className="data-table"><thead><tr><th>{tab === "Announcements" ? "Announcement" : "Name"}</th>{tab === "Offers" && <><th>Subtitle</th><th>Link</th><th>Order</th></>}{(tab === "Products" || tab === "My products" || tab === "Featured products") && <><th>Category / options</th><th>Price</th><th>Featured</th></>}{tab !== "Announcements" && <th>Status</th>}{tab === "Products" && <th>Approval</th>}<th>Actions</th></tr></thead><tbody>{items.map((item) => {
       const variants = item.variants ?? [];
       const effectivePrice = item.discountPrice ?? item.price;
       const categoryName = typeof item.category === "object" && item.category !== null ? item.category.name?.en : "";
+      const announcementTitle = item.title as { en?: string; bn?: string } | undefined;
       return <tr
         key={item._id}
         draggable={tab === "Categories" && can("categories.edit")}
@@ -1428,13 +1434,9 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         } : undefined}
         onDragOver={tab === "Categories" && can("categories.edit") ? (event) => event.preventDefault() : undefined}
       >
-        <td>{localizedName(item)}{tab === "Categories" && <><small className="admin-product-unit">{item.parentCategory ? "Sub-category" : "Main category"} · Order: {item.order ?? 0} · Drag to reorder</small></>}</td>
+        <td>{tab === "Announcements" ? <><div><strong>English:</strong> {announcementTitle?.en ?? ""}</div><small className="admin-product-unit"><strong>বাংলা:</strong> {announcementTitle?.bn ?? ""}</small></> : localizedName(item)}{tab === "Categories" && <><small className="admin-product-unit">{item.parentCategory ? "Sub-category" : "Main category"} · Order: {item.order ?? 0} · Drag to reorder</small></>}</td>
         {tab === "Offers" && <>
           <td>{(item.subtitle as { en?: string } | undefined)?.en ?? ""}</td>
-          <td>{item.link ?? ""}</td>
-          <td>{item.order ?? 0}</td>
-        </>}
-        {tab === "Announcements" && <>
           <td>{item.link ?? ""}</td>
           <td>{item.order ?? 0}</td>
         </>}
@@ -1443,9 +1445,9 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
           <td>{variants.length ? <><strong>From ৳{Math.min(...variants.map((variant) => variant.price)).toLocaleString("en-BD")}</strong><small className="admin-product-unit">Price varies by option</small></> : effectivePrice === undefined ? "—" : <><strong>৳{effectivePrice.toLocaleString("en-BD")}</strong>{item.discountPrice != null && item.price != null && <small className="admin-product-unit"><del>৳{item.price.toLocaleString("en-BD")}</del> sale / {unitLabel(item.unit)}</small>}{item.discountPrice == null && <small className="admin-product-unit">per {unitLabel(item.unit)}</small>}</>}</td>
           <td>{item.featured ? "Yes" : "No"}{can("featured_products.edit") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { featured: !item.featured })}>Toggle</button>}</td>
         </>}
-        <td><span className="status-pill">{tab === "Categories" && item.archived === true ? "archived" : item.active === false ? "inactive" : "active"}</span></td>
+        {tab !== "Announcements" && <td><span className="status-pill">{tab === "Categories" && item.archived === true ? "archived" : item.active === false ? "inactive" : "active"}</span></td>}
         {tab === "Products" && <td><span className="status-pill">{item.approved === false ? "pending review" : "approved"}</span>{can("products.approve") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { approved: item.approved === false, active: item.approved === false })}>{item.approved === false ? "Approve" : "Unapprove"}</button>}</td>}
-        <td>{tab !== "Featured products" && ((tab === "Categories" && can("categories.edit")) || (tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || (tab === "Announcements" && can("announcements.edit")) || ((tab === "Products" || tab === "My products") && can("products.edit"))) && <button className="inline-button" onClick={() => {
+        <td>{tab !== "Featured products" && ((tab === "Categories" && can("categories.edit")) || (tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || ((tab === "Products" || tab === "My products") && can("products.edit"))) && <button className="inline-button" onClick={() => {
       if (tab === "Categories") {
         const name = item.name as { en?: string; bn?: string };
         const en = window.prompt("Category name in English", name?.en ?? "");
@@ -1534,17 +1536,6 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (order === null) return;
         const image = window.prompt("Cloudinary image URL", String(item.image ?? ""));
         if (image !== null) void update(`${endpoint}/${item._id}`, "PATCH", { title: { en, bn }, subtitle: { en: subtitleEn, bn: subtitleBn }, link, order: Number(order), ...(image.trim() ? { image: image.trim() } : {}) });
-      } else if (tab === "Announcements") {
-        const annTitle = item.title as { en?: string; bn?: string };
-        const en = window.prompt("Scrolling bar message in English", annTitle?.en ?? "");
-        if (en === null) return;
-        const bn = window.prompt("Scrolling bar message in Bangla", annTitle?.bn ?? "");
-        if (bn === null) return;
-        const link = window.prompt("Destination link (relative path or HTTPS URL)", item.link ?? "/products");
-        if (link === null) return;
-        const order = window.prompt("Sort order", String(item.order ?? 0));
-        if (order === null) return;
-        void update(`${endpoint}/${item._id}`, "PATCH", { title: { en, bn }, link, order: Number(order) });
       } else {
         setEditingProduct(item);
       }
@@ -1556,8 +1547,11 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       const reason = window.prompt("Archive reason (optional)", "");
       if (reason !== null && window.confirm("Archive this category? Existing products and sub-categories will be preserved.")) void update(`${endpoint}/${item._id}`, "DELETE", { action: "archive", reason: reason.trim() });
     }}>Archive</button>}
-    {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && ((tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || (tab === "Announcements" && can("announcements.edit"))) && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
+    {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && ((tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit"))) && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
     {tab === "Categories" && can("categories.delete") && <><button className="inline-button" onClick={() => deleteCategory(item)}>Delete</button><button className="inline-button" onClick={() => reassignAndDeleteCategory(item)}>Reassign &amp; delete</button></>}
+    {tab === "Announcements" && can("announcements.delete") && <button className="inline-button" onClick={() => {
+      if (window.confirm("Delete this announcement?")) void update(`${endpoint}/${item._id}`, "DELETE");
+    }}>Delete</button>}
     {(tab === "Products" || tab === "My products") && can("products.delete") && <button className="inline-button" title="Moves the product to the recycle bin; it can be restored." onClick={() => {
       const isProduct = tab === "Products" || tab === "My products" || tab === "Featured products";
       const prompt = isProduct ? "Move this product to the Product Recycle Bin? An admin can restore it." : "Delete this item?";

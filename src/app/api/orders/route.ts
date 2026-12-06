@@ -123,6 +123,7 @@ export async function GET() {
       deliveryAudit: undefined,
       delivery: {
         verificationStatus: order.delivery?.verificationStatus,
+        progress: order.delivery?.progress,
         deliveredAt: order.delivery?.deliveredAt,
         notes: order.delivery?.notes,
         notifications: order.delivery?.notifications,

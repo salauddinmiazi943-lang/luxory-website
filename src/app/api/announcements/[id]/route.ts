@@ -2,9 +2,12 @@ import { z } from "zod";
 import { connectDb } from "@/lib/db";
 import { Announcement } from "@/lib/models";
 import { requireAdminPermission } from "@/lib/auth";
-import { apiError, readJson, safeLink, translated } from "@/lib/http";
+import { apiError, readJson, safeLink } from "@/lib/http";
 
-const localized = z.object({ en: z.string().trim().min(1).max(500), bn: z.string().trim().max(500).optional() });
+const localized = z.object({
+  en: z.string().trim().max(500).optional(),
+  bn: z.string().trim().max(500).optional(),
+}).refine((title) => Boolean(title.en || title.bn), "Enter an announcement in English or Bangla");
 const schema = z.object({
   title: localized.optional(),
   link: safeLink().optional(),
@@ -25,7 +28,6 @@ export async function PATCH(request: Request, { params }: Context) {
     if (!/^[a-f\d]{24}$/i.test(id)) return Response.json({ error: "Invalid announcement id" }, { status: 400 });
     await connectDb();
     const changes: Record<string, unknown> = { ...parsed.data };
-    if (parsed.data.title) changes.title = await translated(parsed.data.title);
     const item = await Announcement.findByIdAndUpdate(id, changes, { new: true, runValidators: true });
     if (!item) return Response.json({ error: "Announcement not found" }, { status: 404 });
     return Response.json({ item });

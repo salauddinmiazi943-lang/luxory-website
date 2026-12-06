@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { GuestDeliveryReport } from "@/components/guest-delivery-report";
+import { CustomerOrderTracking } from "@/components/customer-order-tracking";
 import { unitLabel } from "@/lib/product-units";
 import { useStore } from "@/components/store-context";
 
 type OrderItem = { title: string; variantLabel?: string; unit?: string; quantity: number; originalPrice?: number; unitPrice: number; discountPercent?: number; lineTotal?: number; status?: string };
-type Order = { _id: string; subtotal?: number; deliveryCharge?: number; total: number; status?: string; paymentMethod?: string; createdAt?: string; items: OrderItem[] };
+type Order = { _id: string; subtotal?: number; deliveryCharge?: number; total: number; status?: string; paymentMethod?: string; createdAt?: string; items: OrderItem[]; delivery?: { progress?: string; deliveredAt?: string } };
 
 export default function OrderConfirmationPage() {
   const params = useParams<{ id: string }>();
@@ -16,21 +17,39 @@ export default function OrderConfirmationPage() {
   const { locale } = useStore();
   const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState("");
-  const query = useMemo(() => {
+  const accessKey = useMemo(() => {
     if (typeof window === "undefined" || !id) return "";
-    const key = window.sessionStorage.getItem(`delivery-access:${id}`) ?? "";
-    return key ? `?accessKey=${encodeURIComponent(key)}` : "";
+    return window.sessionStorage.getItem(`delivery-access:${id}`) ?? "";
   }, [id]);
+  const query = accessKey ? `?accessKey=${encodeURIComponent(accessKey)}` : "";
 
   useEffect(() => {
     if (!id) return;
     let active = true;
-    fetch(`/api/orders/${id}${query}`).then(async (response) => {
-      const result = await response.json() as { item?: Order; error?: string };
-      if (!response.ok || !result.item) throw new Error(result.error || "Could not load order details");
-      if (active) setOrder(result.item);
-    }).catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Could not load order details"); });
-    return () => { active = false; };
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const response = await fetch(`/api/orders/${id}${query}`, { cache: "no-store" });
+        const result = await response.json() as { item?: Order; error?: string };
+        if (!response.ok || !result.item) throw new Error(result.error || "Could not load order details");
+        if (active) {
+          setOrder(result.item);
+          setError("");
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load order details");
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [id, query]);
 
   return <div className="page-shell">
@@ -41,6 +60,7 @@ export default function OrderConfirmationPage() {
       {error && <p className="form-error" role="alert">{error}</p>}
       {order && <div className="dashboard-card" style={{ marginTop: 16 }}>
         <h2 style={{ marginTop: 0 }}>Order details</h2>
+        <CustomerOrderTracking orderId={id} status={order.status ?? "pending"} progress={order.delivery?.progress} accessKey={accessKey || undefined} />
         <div style={{ overflowX: "auto" }}>
           <table className="data-table"><thead><tr><th>Product</th><th>Quantity</th><th>Unit price</th><th>Total</th></tr></thead>
             <tbody>{order.items.map((item, index) => <tr key={`${item.title}:${index}`}>
