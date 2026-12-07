@@ -4,6 +4,7 @@ import { useState } from "react";
 import Image from "next/image";
 import { categoryProductPreset } from "@/lib/category-product-options";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
+import { ProductImageCropQueue } from "@/components/product-image-crop-dialog";
 import { productUnits, quantityStep, unitLabel, type ProductUnit } from "@/lib/product-units";
 import { ImageUploadSettings } from "@/components/image-upload-settings";
 import {
@@ -13,7 +14,7 @@ import {
   type ImageOptimizationSettings,
 } from "@/lib/image-optimization";
 
-type ProductOption = { id?: string; label: string; colorHex?: string; price: string; stock: string; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> };
+type ProductOption = { id?: string; label: string; colorHex?: string; price: string; originalPrice?: string; stock: string; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> };
 type ProductForEdit = {
   _id: string;
   title?: { en?: string; bn?: string };
@@ -25,7 +26,7 @@ type ProductForEdit = {
   discountPrice?: number;
   stock?: number;
   unit?: string;
-  variants?: { _id?: string; label: string; colorHex?: string; price: number; stock: number; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> }[];
+  variants?: { _id?: string; label: string; colorHex?: string; price: number; originalPrice?: number; stock: number; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> }[];
   images?: string[];
   attributeValues?: Record<string, string | number | boolean | string[]>;
   active?: boolean;
@@ -81,6 +82,7 @@ export function ProductEditor({
     label: variant.label,
     colorHex: variant.colorHex,
     price: String(variant.price),
+    originalPrice: variant.originalPrice == null ? "" : String(variant.originalPrice),
     stock: String(variant.stock),
     sku: variant.sku,
     availability: variant.availability,
@@ -88,6 +90,7 @@ export function ProductEditor({
     attributeValues: variant.attributeValues ?? {},
   })));
   const [images, setImages] = useState(product.images ?? []);
+  const [pendingCropFiles, setPendingCropFiles] = useState<File[] | null>(null);
   const [active, setActive] = useState(product.active !== false);
   const [featured, setFeatured] = useState(Boolean(product.featured));
   const [busy, setBusy] = useState(false);
@@ -95,9 +98,10 @@ export function ProductEditor({
   const [imageUploadInfo, setImageUploadInfo] = useState("");
   const [imageOptimizationSettings, setImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS);
 
-  async function uploadImages(event: React.ChangeEvent<HTMLInputElement>) {
+  function selectImages(event: React.ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const files = Array.from(input.files ?? []);
+    if (!files.length) return;
     if (images.length + files.length > 12) {
       setError(`You can use up to 12 images. ${images.length} already added.`);
       input.value = "";
@@ -108,6 +112,13 @@ export function ProductEditor({
       input.value = "";
       return;
     }
+    setError("");
+    setImageUploadInfo("");
+    setPendingCropFiles(files);
+    input.value = "";
+  }
+
+  async function uploadImages(files: File[]) {
     setBusy(true);
     setError("");
     setImageUploadInfo("");
@@ -134,7 +145,6 @@ export function ProductEditor({
       setError(reason instanceof Error ? reason.message : "Image upload failed.");
     } finally {
       setBusy(false);
-      input.value = "";
     }
   }
 
@@ -178,6 +188,7 @@ export function ProductEditor({
         label: variant.label.trim(),
         ...(variant.colorHex ? { colorHex: variant.colorHex.toUpperCase() } : {}),
         price: Number(variant.price),
+        ...(variant.originalPrice?.trim() ? { originalPrice: Number(variant.originalPrice) } : {}),
         stock: Number(variant.stock),
         sku: variant.sku?.trim() || undefined,
         availability: Number(variant.stock) > 0 ? variant.availability ?? "in_stock" : "out_of_stock",
@@ -241,7 +252,8 @@ export function ProductEditor({
           {variants.map((variant, index) => <div className="product-variant-row" key={variant.id ?? `new-${index}`}>
             <div className="field"><label htmlFor={`edit-option-label-${index}`}>{variant.colorHex ? "Color name" : "Size / option"}</label><input id={`edit-option-label-${index}`} value={variant.label} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} required maxLength={60} /></div>
             {variant.colorHex && <div className="field"><label htmlFor={`edit-option-color-${index}`}>Color</label><input id={`edit-option-color-${index}`} type="color" value={variant.colorHex} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, colorHex: event.target.value.toUpperCase() } : item))} /></div>}
-            <div className="field"><label htmlFor={`edit-option-price-${index}`}>Price per option (৳)</label><input id={`edit-option-price-${index}`} type="number" min="0" step="0.01" value={variant.price} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, price: event.target.value } : item))} required /></div>
+            <div className="field"><label htmlFor={`edit-option-price-${index}`}>Current price per option (৳)</label><input id={`edit-option-price-${index}`} type="number" min="0" step="0.01" value={variant.price} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, price: event.target.value } : item))} required /></div>
+            <div className="field"><label htmlFor={`edit-option-original-price-${index}`}>Regular/old price per option (৳, optional)</label><input id={`edit-option-original-price-${index}`} type="number" min="0" step="0.01" value={variant.originalPrice ?? ""} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, originalPrice: event.target.value } : item))} /></div>
             <div className="field"><label htmlFor={`edit-option-stock-${index}`}>Stock ({unitLabel(unit)})</label><input id={`edit-option-stock-${index}`} type="number" min="0" step={quantityStep(unit)} value={variant.stock} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, stock: event.target.value } : item))} required /></div>
             <div className="field"><label htmlFor={`edit-option-sku-${index}`}>SKU (optional)</label><input id={`edit-option-sku-${index}`} value={variant.sku ?? ""} maxLength={80} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, sku: event.target.value } : item))} /></div>
             <div className="field"><label htmlFor={`edit-option-availability-${index}`}>Availability</label><select id={`edit-option-availability-${index}`} value={variant.availability ?? "in_stock"} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, availability: event.target.value as "in_stock" | "out_of_stock" | "preorder" } : item))}><option value="in_stock">In stock</option><option value="preorder">Preorder</option><option value="out_of_stock">Out of stock</option></select></div>
@@ -255,10 +267,18 @@ export function ProductEditor({
         </>}
 
         {userRole !== "vendor" && <div className="field"><label htmlFor="edit-product-vendor">Vendor</label><select id="edit-product-vendor" value={vendor} onChange={(event) => setVendor(event.target.value)}><option value="">Store product</option>{vendors.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.email}</option>)}</select></div>}
-        <div className="field wide"><label htmlFor="edit-product-images">Product images (up to 12)</label><small className="subtle">Product pictures are automatically resized and compressed before upload; you can adjust the defaults below.</small><ImageUploadSettings idPrefix="edit-product-images" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input id="edit-product-images" type="file" accept="image/*" multiple disabled={busy || images.length >= 12} onChange={uploadImages} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s)</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}><Image src={url} alt={`Product image ${index + 1}`} width={224} height={176} unoptimized /><button type="button" disabled={busy} aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
+        <div className="field wide"><label htmlFor="edit-product-images">Product images (up to 12)</label><small className="subtle">Product pictures are automatically resized and compressed before upload; you can adjust the defaults below.</small><ImageUploadSettings idPrefix="edit-product-images" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy || Boolean(pendingCropFiles)} /><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input id="edit-product-images" type="file" accept="image/*" multiple disabled={busy || Boolean(pendingCropFiles) || images.length >= 12} onChange={selectImages} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s)</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}><Image src={url} alt={`Product image ${index + 1}`} width={224} height={176} unoptimized /><button type="button" disabled={busy} aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
         {userRole !== "vendor" && <div className="wide product-editor-checks"><label className="admin-check"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Active</label><label className="admin-check"><input type="checkbox" checked={featured} onChange={(event) => setFeatured(event.target.checked)} /> Featured</label></div>}
-        <footer className="product-editor-actions wide"><button type="button" className="button-secondary" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy}>{busy ? "Saving…" : "Save product"}</button></footer>
+        <footer className="product-editor-actions wide"><button type="button" className="button-secondary" disabled={busy || Boolean(pendingCropFiles)} onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy || Boolean(pendingCropFiles)}>{busy ? "Saving…" : "Save product"}</button></footer>
       </form>
     </section>
+    {pendingCropFiles && <ProductImageCropQueue
+      files={pendingCropFiles}
+      onCancel={() => setPendingCropFiles(null)}
+      onComplete={(files) => {
+        setPendingCropFiles(null);
+        void uploadImages(files);
+      }}
+    />}
   </div>;
 }

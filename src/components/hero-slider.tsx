@@ -122,7 +122,7 @@ export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transiti
                   preload={active ? "metadata" : "none"}
                 />
               ) : (
-                <picture>
+                <picture className="hero-slide-foreground">
                   <source media="(max-width: 767px)" srcSet={slide.mobileImage} />
                   <img
                     src={slide.desktopImage}
@@ -136,7 +136,7 @@ export function HeroSlider({ slides, labels, locale, autoplayMs = 7500, transiti
                 </picture>
               )}
               <span className="hero-slider-overlay">
-                <span className="hero-slider-content">
+                  <span className={`hero-slider-content${cta ? " has-shop" : ""}`}>
                   {title ? <span className="hero-slider-title">{title}</span> : null}
                   {subtitle ? <span className="hero-slider-subtitle">{subtitle}</span> : null}
                   {cta ? <span className="button-primary hero-slider-shop">{cta}</span> : null}

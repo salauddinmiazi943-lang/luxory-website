@@ -23,12 +23,19 @@ const productSchema = z.object({
 });
 const schema = z.object({
   name: localized,
+  campaignType: z.enum(["weekly", "monthly", "yearly", "occasion", "custom"]).default("custom"),
+  coverImage: z.union([cloudinaryUrl(), z.literal("")]).default(""),
+  startDate: z.string().datetime().optional().transform((value) => value ? new Date(value) : undefined),
+  endDate: z.string().datetime().optional().transform((value) => value ? new Date(value) : undefined),
   products: z.array(productSchema).max(100).default([]),
   active: z.boolean().default(true),
   order: z.number().int().default(0),
 }).superRefine((category, context) => {
   if (!category.name.en && !category.name.bn) {
     context.addIssue({ code: "custom", path: ["name"], message: "Add a category name in English or Bangla" });
+  }
+  if (category.startDate && category.endDate && category.startDate > category.endDate) {
+    context.addIssue({ code: "custom", path: ["endDate"], message: "End date must be on or after start date" });
   }
 });
 
@@ -41,7 +48,15 @@ export async function GET(request: Request) {
     }
 
     await connectDb();
-    const categories = await OfferCategory.find(showAll ? {} : { active: true })
+    const now = new Date();
+    const filter = showAll ? {} : {
+      active: true,
+      $and: [
+        { $or: [{ startDate: { $exists: false } }, { startDate: null }, { startDate: { $lte: now } }] },
+        { $or: [{ endDate: { $exists: false } }, { endDate: null }, { endDate: { $gte: now } }] },
+      ],
+    };
+    const categories = await OfferCategory.find(filter)
       .sort({ order: 1, createdAt: 1 })
       .lean();
     const items = categories.map((category) => ({

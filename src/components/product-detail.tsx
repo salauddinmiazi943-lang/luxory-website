@@ -8,7 +8,7 @@ import { Heart, ShoppingBag, ZoomIn, ZoomOut } from "lucide-react";
 import { useStore } from "@/components/store-context";
 import { ProductView } from "@/components/product-card";
 import { isValidQuantity, quantityStep, unitLabel } from "@/lib/product-units";
-import { formatBdt, resolveProductPricing } from "@/lib/pricing";
+import { formatBdt, resolveProductPricing, resolveVariantPricing } from "@/lib/pricing";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 
 type Detail = ProductView & {
@@ -214,6 +214,9 @@ export function ProductDetail({ slug }: { slug: string }) {
           {pricing.discountPercent > 0 ? <del style={{ color: "var(--muted)", fontSize: 15 }}>{formatBdt(pricing.original)}</del> : null}
           {pricing.discountPercent > 0 ? <span className="sale-tag" style={{ position: "static" }}>{pricing.discountPercent}% OFF</span> : null}
         </div>
+        {pricing.discountPercent > 0 ? <p className="subtle" style={{ margin: "4px 0 0", fontSize: 13 }}>
+          Save {formatBdt(pricing.original - pricing.current)} ({pricing.discountPercent}%)
+        </p> : null}
         {descriptionEn && <div className="product-description">
           <p><strong>English:</strong> {descriptionEn}</p>
           {descriptionBn && <p><strong>বাংলা:</strong> {descriptionBn}</p>}
@@ -221,7 +224,7 @@ export function ProductDetail({ slug }: { slug: string }) {
         {hasVariants && <div className="product-option-field">
           <p className="product-option-label">{hasColorVariants ? t("productColorVariant") : t("productOption")}</p>
           <div className="product-variant-options" role="group" aria-label={hasColorVariants ? t("productColorVariant") : t("productOption")}>
-            {product.variants!.map((variant) => <button type="button" key={variant._id} className={`product-variant-option${selectedVariantId === variant._id ? " selected" : ""}`} aria-pressed={selectedVariantId === variant._id} disabled={variant.stock <= 0 || variant.availability === "out_of_stock"} onClick={() => {
+            {product.variants!.map((variant) =>             <button type="button" key={variant._id} className={`product-variant-option${selectedVariantId === variant._id ? " selected" : ""}`} aria-pressed={selectedVariantId === variant._id} disabled={variant.stock <= 0 || variant.availability === "out_of_stock"} onClick={() => {
               setSelectedVariantId(variant._id ?? "");
               setQuantity(step);
               const variantImage = variant.images?.find((url) => url.startsWith("https://"));
@@ -231,7 +234,10 @@ export function ProductDetail({ slug }: { slug: string }) {
               }
             }}>
               <strong>{variant.colorHex && <span className="colour-swatch" style={{ background: variant.colorHex, marginRight: 7 }} />}{variant.label}</strong>
-              <span>{formatBdt(variant.price)}</span>
+              {(() => {
+                const variantPricing = resolveVariantPricing(variant);
+                return <span>{variantPricing.discountPercent > 0 ? <><del className="subtle" style={{ marginRight: 6 }}>{formatBdt(variantPricing.original)}</del><strong>{formatBdt(variantPricing.current)}</strong></> : formatBdt(variantPricing.current)}</span>;
+              })()}
               <small>{variant.stock > 0 ? `${variant.stock} ${t("inStock")}` : t("outOfStock")}</small>
             </button>)}
           </div>

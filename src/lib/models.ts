@@ -675,6 +675,10 @@ const offerProductSchema = new Schema({
 
 type OfferCategoryRecord = {
   name: { en: string; bn: string };
+  campaignType: "weekly" | "monthly" | "yearly" | "occasion" | "custom";
+  coverImage: string;
+  startDate?: Date;
+  endDate?: Date;
   products: { _id?: Types.ObjectId; title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }[];
   active: boolean;
   order: number;
@@ -682,6 +686,10 @@ type OfferCategoryRecord = {
 
 const offerCategorySchema = new Schema({
   name: { type: optionalOfferText, required: true },
+  campaignType: { type: String, enum: ["weekly", "monthly", "yearly", "occasion", "custom"], default: "custom" },
+  coverImage: { type: String, trim: true, default: "" },
+  startDate: { type: Date },
+  endDate: { type: Date },
   products: { type: [offerProductSchema], default: [] },
   active: { type: Boolean, default: true, index: true },
   order: { type: Number, default: 0 },

@@ -23,11 +23,34 @@ type OfferProduct = {
 type OfferCategory = {
   _id: string;
   name: { en: string; bn: string };
+  campaignType?: "weekly" | "monthly" | "yearly" | "occasion" | "custom";
+  coverImage?: string;
+  startDate?: string;
+  endDate?: string;
   products: OfferProduct[];
   active: boolean;
   order: number;
 };
 type LocalizedText = { en: string; bn: string };
+type CampaignType = NonNullable<OfferCategory["campaignType"]>;
+
+function dateTimeInput(value?: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function dateTimeValue(value: string) {
+  return value ? new Date(value).toISOString() : undefined;
+}
+
+const campaignTypeLabels: Record<CampaignType, string> = {
+  weekly: "Weekly",
+  monthly: "Monthly",
+  yearly: "Yearly",
+  occasion: "Special occasion",
+  custom: "Custom campaign",
+};
 
 const emptyProduct = (): OfferProduct => ({
   title: { en: "", bn: "" },
@@ -51,6 +74,12 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [categoryName, setCategoryName] = useState<LocalizedText>({ en: "", bn: "" });
+  const [campaignType, setCampaignType] = useState<CampaignType>("custom");
+  const [categoryCoverImage, setCategoryCoverImage] = useState("");
+  const [categoryStartDate, setCategoryStartDate] = useState("");
+  const [categoryEndDate, setCategoryEndDate] = useState("");
+  const [coverUploading, setCoverUploading] = useState(false);
+  const [coverUploadInfo, setCoverUploadInfo] = useState("");
   const [categoryOrder, setCategoryOrder] = useState(0);
   const [productCategoryId, setProductCategoryId] = useState("");
   const [editingProductId, setEditingProductId] = useState("");
@@ -86,7 +115,15 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
       const response = await fetch("/api/offer-categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: categoryName, order: categoryOrder, active: true }),
+        body: JSON.stringify({
+          name: categoryName,
+          campaignType,
+          coverImage: categoryCoverImage,
+          startDate: dateTimeValue(categoryStartDate),
+          endDate: dateTimeValue(categoryEndDate),
+          order: categoryOrder,
+          active: true,
+        }),
       });
       const result = await response.json() as { item?: OfferCategory; error?: string; details?: { fieldErrors?: Record<string, string[]> } };
       if (!response.ok) {
@@ -95,6 +132,11 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
       }
       if (!result.item?._id) throw new Error("Category was saved, but could not be confirmed. Refresh and check the list.");
       setCategoryName({ en: "", bn: "" });
+      setCampaignType("custom");
+      setCategoryCoverImage("");
+      setCategoryStartDate("");
+      setCategoryEndDate("");
+      setCoverUploadInfo("");
       setCategoryOrder(0);
       setCategories((current) => [...current, result.item!].sort((a, b) => a.order - b.order));
       setNotice("Offer category added.");
@@ -105,7 +147,7 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
     }
   }
 
-  async function updateCategory(categoryId: string, changes: Partial<Pick<OfferCategory, "name" | "active" | "order" | "products">>) {
+  async function updateCategory(categoryId: string, changes: Omit<Partial<Pick<OfferCategory, "name" | "campaignType" | "coverImage" | "startDate" | "endDate" | "active" | "order" | "products">>, "startDate" | "endDate"> & { startDate?: string | null; endDate?: string | null }) {
     setError("");
     setNotice("");
     try {
@@ -135,8 +177,98 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
     if (bn === null) return;
     const order = window.prompt("Menu order", String(category.order));
     if (order === null) return;
-    const updated = await updateCategory(category._id, { name: { en, bn }, order: Number(order) || 0 });
+    const type = window.prompt(
+      `Campaign type (${Object.entries(campaignTypeLabels).map(([key, label]) => `${key}=${label}`).join(", ")})`,
+      category.campaignType ?? "custom",
+    );
+    if (type === null) return;
+    if (!Object.hasOwn(campaignTypeLabels, type)) {
+      setError("Choose weekly, monthly, yearly, occasion, or custom as the campaign type.");
+      return;
+    }
+    const startDate = window.prompt("Start date/time (optional, local time; leave blank to clear)", dateTimeInput(category.startDate));
+    if (startDate === null) return;
+    const endDate = window.prompt("End date/time (optional, local time; leave blank to clear)", dateTimeInput(category.endDate));
+    if (endDate === null) return;
+    const updated = await updateCategory(category._id, {
+      name: { en, bn },
+      campaignType: type as CampaignType,
+      order: Number(order) || 0,
+      startDate: startDate.trim() ? dateTimeValue(startDate) : null,
+      endDate: endDate.trim() ? dateTimeValue(endDate) : null,
+    });
     if (updated) setNotice("Offer menu updated.");
+  }
+
+  async function uploadCategoryCover(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Choose a JPG, PNG, or WebP campaign picture.");
+      input.value = "";
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError("The campaign picture must be smaller than 10 MB.");
+      input.value = "";
+      return;
+    }
+
+    setCoverUploading(true);
+    setError("");
+    setCoverUploadInfo("");
+    try {
+      let uploadFile = file;
+      try {
+        const optimized = await optimizeImage(file, imageSettings);
+        uploadFile = optimized.file;
+        setCoverUploadInfo(`${formatFileSize(file.size)} → ${formatFileSize(optimized.file.size)}. ${optimized.message}`);
+      } catch (reason) {
+        setCoverUploadInfo(`Original picture will be uploaded. ${reason instanceof Error ? reason.message : "Image optimization failed."}`);
+      }
+      const url = await uploadToCloudinary(uploadFile, "offer-media");
+      setCategoryCoverImage(url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Campaign picture upload failed.");
+    } finally {
+      setCoverUploading(false);
+      input.value = "";
+    }
+  }
+
+  async function replaceCategoryCover(event: React.ChangeEvent<HTMLInputElement>, category: OfferCategory) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Choose a JPG, PNG, or WebP campaign picture.");
+      input.value = "";
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError("The campaign picture must be smaller than 10 MB.");
+      input.value = "";
+      return;
+    }
+
+    setCoverUploading(true);
+    setError("");
+    try {
+      let uploadFile = file;
+      try {
+        uploadFile = (await optimizeImage(file, imageSettings)).file;
+      } catch {
+        setUploadInfo("Image optimization was unavailable; uploading the original picture.");
+      }
+      const url = await uploadToCloudinary(uploadFile, "offer-media");
+      await updateCategory(category._id, { coverImage: url });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Campaign picture upload failed.");
+    } finally {
+      setCoverUploading(false);
+      input.value = "";
+    }
   }
 
   async function deleteCategory(category: OfferCategory) {
@@ -267,7 +399,19 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
       <form className="admin-form" onSubmit={saveCategory}>
         <div className="field"><label htmlFor="offer-category-en">Menu name (English)</label><input id="offer-category-en" required maxLength={160} value={categoryName.en} onChange={(event) => setCategoryName((current) => ({ ...current, en: event.target.value }))} placeholder="Today's Offers" /></div>
         <div className="field"><label htmlFor="offer-category-bn">Menu name (বাংলা)</label><input id="offer-category-bn" maxLength={160} value={categoryName.bn} onChange={(event) => setCategoryName((current) => ({ ...current, bn: event.target.value }))} placeholder="আজকের অফার" /></div>
+        <div className="field"><label htmlFor="offer-category-type">Campaign type / অফারের ধরন</label><select id="offer-category-type" value={campaignType} onChange={(event) => setCampaignType(event.target.value as CampaignType)}>{Object.entries(campaignTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
+        <div className="field"><label htmlFor="offer-category-start">Start date/time (optional)</label><input id="offer-category-start" type="datetime-local" value={categoryStartDate} onChange={(event) => setCategoryStartDate(event.target.value)} /></div>
+        <div className="field"><label htmlFor="offer-category-end">End date/time (optional)</label><input id="offer-category-end" type="datetime-local" value={categoryEndDate} onChange={(event) => setCategoryEndDate(event.target.value)} /></div>
         <div className="field"><label htmlFor="offer-category-order">Menu order</label><input id="offer-category-order" type="number" value={categoryOrder} onChange={(event) => setCategoryOrder(Number(event.target.value) || 0)} /></div>
+        <div className="field wide">
+          <label htmlFor="offer-category-cover">Campaign cover picture (optional)</label>
+          <small className="subtle">Add a promotional picture for Ramadan, Eid, or another campaign. JPG, PNG, or WebP up to 10 MB.</small>
+          <ImageUploadSettings idPrefix="offer-category-cover" value={imageSettings} onChange={setImageSettings} disabled={coverUploading || busy} />
+          <input id="offer-category-cover" type="file" accept="image/jpeg,image/png,image/webp" disabled={coverUploading || busy} onChange={(event) => void uploadCategoryCover(event)} />
+          {coverUploading && <small className="subtle" role="status">Uploading campaign picture…</small>}
+          {coverUploadInfo && <small className="subtle" role="status">{coverUploadInfo}</small>}
+          {categoryCoverImage && <div className="offer-campaign-preview"><Image src={categoryCoverImage} alt="Campaign preview" width={320} height={120} unoptimized /><button type="button" className="inline-button" disabled={busy || coverUploading} onClick={() => setCategoryCoverImage("")}>Remove picture</button></div>}
+        </div>
         <button type="submit" className="button-primary wide" disabled={busy}>Add menu</button>
       </form>
     </section>}
@@ -275,14 +419,16 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
     {categories.length === 0 && <p className="subtle">No offer menus yet. Add one above.</p>}
     {categories.map((category) => <section className="card offer-admin-category" key={category._id}>
       <div className="offer-admin-category-heading">
-        <div><h3>{category.name.en || category.name.bn}</h3><p className="subtle">{category.products.length} product(s) · order {category.order} · {category.active ? "Active" : "Inactive"}</p></div>
+        <div><h3>{category.name.en || category.name.bn}</h3><p className="subtle">{campaignTypeLabels[category.campaignType ?? "custom"]} · {category.products.length} product(s) · order {category.order} · {category.active ? "Active" : "Inactive"}{category.startDate ? ` · starts ${new Date(category.startDate).toLocaleString()}` : ""}{category.endDate ? ` · ends ${new Date(category.endDate).toLocaleString()}` : ""}</p></div>
         <div className="offer-admin-actions">
           {canEdit && <><button type="button" className="button-secondary" onClick={() => void editCategory(category)}>Edit menu</button>
+          <label className="button-secondary offer-cover-upload">{coverUploading ? "Uploading…" : category.coverImage ? "Change cover picture" : "Add cover picture"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={coverUploading} onChange={(event) => void replaceCategoryCover(event, category)} /></label>
           <button type="button" className="button-secondary" onClick={() => void updateCategory(category._id, { active: !category.active })}>{category.active ? "Deactivate" : "Activate"}</button></>}
           {canDelete && <button type="button" className="button-secondary" onClick={() => void deleteCategory(category)}>Delete menu</button>}
           {canAdd && <button type="button" className="button-primary" onClick={() => startProductEditor(category._id)}>Add product</button>}
         </div>
       </div>
+      {category.coverImage && <div className="offer-campaign-preview offer-campaign-existing"><Image src={category.coverImage} alt={`${category.name.en || category.name.bn} campaign`} width={640} height={240} unoptimized />{canEdit && <button type="button" className="inline-button" disabled={coverUploading} onClick={() => void updateCategory(category._id, { coverImage: "" })}>Remove cover picture</button>}</div>}
       {category.products.length > 0 && <div className="offer-admin-product-list">
         {category.products.map((product) => <article className="offer-admin-product" key={product._id}>
           <strong>{product.title.en || product.title.bn}</strong>

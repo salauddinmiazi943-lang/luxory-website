@@ -10,6 +10,7 @@ import { productUnits, quantityStep, unitLabel, type ProductUnit } from "@/lib/p
 import { categoryProductPreset } from "@/lib/category-product-options";
 import { VARIANT_TEMPLATE_KEYS, variantTemplateForKey, resolveVariantTemplate } from "@/lib/variant-templates";
 import { ProductEditor } from "@/components/product-editor";
+import { ProductImageCropQueue } from "@/components/product-image-crop-dialog";
 import { DeliveryStaffManager } from "@/components/delivery-staff-manager";
 import { AdminTradeRequests } from "@/components/admin-trade-requests";
 import { VendorPermissionsManager } from "@/components/vendor-permissions-manager";
@@ -93,7 +94,7 @@ type VendorProductAccess = {
 };
 type DeliveryStaffOption = { id: string; name: string; role: string };
 type DeliveryAssigneeOption = { id: string; name: string; employeeId: string };
-type ProductVariantDraft = { label: string; colorHex?: string; price: string; stock: string; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> };
+type ProductVariantDraft = { label: string; colorHex?: string; price: string; originalPrice?: string; stock: string; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> };
 const permissionOptions = ADMIN_PERMISSION_OPTIONS;
 function sectionLabels(adminSections: unknown, legacyPermissions: unknown, adminPermissions?: unknown) {
   if (Array.isArray(adminPermissions)) {
@@ -179,6 +180,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [busy, setBusy] = useState(false);
   const [image, setImage] = useState("");
   const [images, setImages] = useState<string[]>([]);
+  const [pendingProductImages, setPendingProductImages] = useState<File[] | null>(null);
   const [bannerMedia, setBannerMedia] = useState<string[]>([]);
   const [productVariants, setProductVariants] = useState<ProductVariantDraft[]>([]);
   const [productAttributeValues, setProductAttributeValues] = useState<Record<string, string | number | boolean | string[]>>({});
@@ -480,6 +482,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           label: variant.label.trim(),
           ...(variant.colorHex ? { colorHex: variant.colorHex.toUpperCase() } : {}),
           price: Number(variant.price),
+          ...(variant.originalPrice?.trim() ? { originalPrice: Number(variant.originalPrice) } : {}),
           stock: Number(variant.stock),
           sku: variant.sku?.trim() || undefined,
           availability: variant.stock === "0" ? "out_of_stock" : variant.availability ?? "in_stock",
@@ -555,27 +558,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     } finally { setBusy(false); }
   }
 
-  async function uploadFile(event: React.ChangeEvent<HTMLInputElement>, multiple = false, purpose?: "banner-media") {
-    const input = event.target;
-    const files = Array.from(input.files ?? []);
-    const existingMediaCount = purpose === "banner-media" ? bannerMedia.length : images.length;
-    if (multiple && existingMediaCount + files.length > 12) {
-      setError(`You can upload up to 12 ${purpose === "banner-media" ? "banner media files" : "product images"}. ${existingMediaCount} already uploaded.`);
-      input.value = "";
-      return;
-    }
-    const supportedBannerTypes = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
-    if (purpose === "banner-media" && files.some((file) => !supportedBannerTypes.includes(file.type))) {
-      setError("Choose a JPG, PNG, WebP, MP4, or WebM file.");
-      input.value = "";
-      return;
-    }
-    const oversizedFile = files.find((file) => file.size > (purpose === "banner-media" && file.type.startsWith("video/") ? 50 : 10) * 1024 * 1024);
-    if (oversizedFile) {
-      setError(oversizedFile.type.startsWith("video/") ? "Banner videos must be smaller than 50 MB." : "Each image must be smaller than 10 MB.");
-      input.value = "";
-      return;
-    }
+  async function processUploads(files: File[], multiple = false, purpose?: "banner-media") {
     setBusy(true); setError(""); setImageUploadInfo("");
     try {
       const uploadFiles: File[] = [];
@@ -608,7 +591,40 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           : `${urls.length} image(s) uploaded, but another image failed.`);
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : purpose ? "Media upload failed" : "Image upload failed"); }
-    finally { setBusy(false); input.value = ""; }
+    finally { setBusy(false); }
+  }
+
+  async function uploadFile(event: React.ChangeEvent<HTMLInputElement>, multiple = false, purpose?: "banner-media") {
+    const input = event.currentTarget;
+    const files = Array.from(input.files ?? []);
+    if (!files.length) return;
+    const existingMediaCount = purpose === "banner-media" ? bannerMedia.length : images.length;
+    if (multiple && existingMediaCount + files.length > 12) {
+      setError(`You can upload up to 12 ${purpose === "banner-media" ? "banner media files" : "product images"}. ${existingMediaCount} already uploaded.`);
+      input.value = "";
+      return;
+    }
+    const supportedBannerTypes = ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"];
+    if (purpose === "banner-media" && files.some((file) => !supportedBannerTypes.includes(file.type))) {
+      setError("Choose a JPG, PNG, WebP, MP4, or WebM file.");
+      input.value = "";
+      return;
+    }
+    const oversizedFile = files.find((file) => file.size > (purpose === "banner-media" && file.type.startsWith("video/") ? 50 : 10) * 1024 * 1024);
+    if (oversizedFile) {
+      setError(oversizedFile.type.startsWith("video/") ? "Banner videos must be smaller than 50 MB." : "Each image must be smaller than 10 MB.");
+      input.value = "";
+      return;
+    }
+    if (multiple && !purpose) {
+      setError("");
+      setImageUploadInfo("");
+      setPendingProductImages(files);
+      input.value = "";
+      return;
+    }
+    await processUploads(files, multiple, purpose);
+    input.value = "";
   }
 
   async function update(url: string, method: "PATCH" | "DELETE" | "POST", body?: unknown): Promise<string | null> {
@@ -797,7 +813,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                 <div className="field"><label>Background color (optional)</label><input name="bgColor" defaultValue="" maxLength={120} placeholder="#020617, CSS color, or gradient" /></div><div className="field"><label>Destination link (optional)</label><input name="link" defaultValue="" placeholder="e.g. /products or https://example.com" maxLength={500} /></div>
                 <div className="field"><label>Sort order</label><input name="order" type="number" defaultValue={0} /></div><div className="field"><label>Start date (optional)</label><input name="startDate" type="datetime-local" /></div>
                 <div className="field"><label>End date (optional)</label><input name="endDate" type="datetime-local" /></div><div className="field"></div>
-                <div className="field wide"><label>Banner gallery (up to 12 images/videos)</label><small className="subtle">JPG, PNG, WebP (up to 10 MB) or MP4, WebM (up to 50 MB). Select multiple files at once; they rotate within this banner slide.</small><ImageUploadSettings idPrefix="dashboard-banner-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple disabled={busy || bannerMedia.length >= 12} onChange={(event) => uploadFile(event, true, "banner-media")} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{bannerMedia.length > 0 && <><small className="subtle">{bannerMedia.length} media file(s) uploaded</small><div className="product-image-previews">{bannerMedia.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}>{isVideoMediaUrl(url) ? <video src={url} aria-label={`Uploaded banner video ${index + 1}`} controls muted playsInline preload="metadata" width={224} height={176} /> : <Image src={url} alt={`Uploaded banner image ${index + 1}`} width={224} height={176} unoptimized />}<button type="button" disabled={busy} onClick={() => setBannerMedia((current) => current.filter((_, mediaIndex) => mediaIndex !== index))}>Remove</button></div>)}</div></>}</div>
+                <div className="field wide"><label>Banner gallery (up to 12 images/videos)</label><small className="subtle">JPG, PNG, WebP (up to 10 MB) or MP4, WebM (up to 50 MB). Select multiple files at once; they rotate within this banner slide. For clear text, upload a clean image without words baked into it; the title, subtitle, and button are displayed separately in English or Bangla.</small><ImageUploadSettings idPrefix="dashboard-banner-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" multiple disabled={busy || bannerMedia.length >= 12} onChange={(event) => uploadFile(event, true, "banner-media")} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{bannerMedia.length > 0 && <><small className="subtle">{bannerMedia.length} media file(s) uploaded</small><div className="product-image-previews">{bannerMedia.map((url, index) => <div className="product-image-preview" key={`${url}-${index}`}>{isVideoMediaUrl(url) ? <video src={url} aria-label={`Uploaded banner video ${index + 1}`} controls muted playsInline preload="metadata" width={224} height={176} /> : <Image src={url} alt={`Uploaded banner image ${index + 1}`} width={224} height={176} unoptimized />}<button type="button" disabled={busy} onClick={() => setBannerMedia((current) => current.filter((_, mediaIndex) => mediaIndex !== index))}>Remove</button></div>)}</div></>}</div>
                 <label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label>
                 <div className="wide" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button type="button" className="button-secondary" onClick={(event) => {
@@ -868,7 +884,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                   {productVariants.map((variant, index) => <div className="product-variant-row" key={index}>
                     <div className="field"><label>{variant.colorHex ? "Color name" : "Size / option"}</label><input value={variant.label} required maxLength={60} placeholder={variant.colorHex ? "e.g. Midnight Blue" : "e.g. XL or 50 ml"} onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /></div>
                     {variant.colorHex && <div className="field"><label>Color</label><input type="color" value={variant.colorHex} onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, colorHex: event.target.value.toUpperCase() } : item))} /></div>}
-                    <div className="field"><label>Price per option (৳)</label><input type="number" min="0" step="0.01" value={variant.price} required onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, price: event.target.value } : item))} /></div>
+                    <div className="field"><label>Current price per option (৳)</label><input type="number" min="0" step="0.01" value={variant.price} required onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, price: event.target.value } : item))} /></div>
+                    <div className="field"><label>Regular/old price per option (৳, optional)</label><input type="number" min="0" step="0.01" value={variant.originalPrice ?? ""} onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, originalPrice: event.target.value } : item))} /></div>
                     <div className="field"><label>Available stock ({unitLabel(productUnit)})</label><input type="number" min="0" step={quantityStep(productUnit)} value={variant.stock} required onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, stock: event.target.value } : item))} /></div>
                     <div className="field"><label>SKU (optional)</label><input value={variant.sku ?? ""} maxLength={80} placeholder="e.g. SHR-L-RED" onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, sku: event.target.value } : item))} /></div>
                     <div className="field"><label>Availability</label><select value={variant.availability ?? "in_stock"} onChange={(event) => setProductVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, availability: event.target.value as "in_stock" | "out_of_stock" | "preorder" } : item))}><option value="in_stock">In stock</option><option value="preorder">Preorder</option><option value="out_of_stock">Out of stock</option></select></div>
@@ -876,7 +893,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                   </div>)}
                 </div>}
                 {user?.role !== "vendor" && <div className="field"><label>Vendor (optional)</label><select name="vendor" defaultValue=""><option value="">Store product</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.email}</option>)}</select></div>}
-                <div className="field wide"><label>Product images (up to 12)</label><small className="subtle">Product pictures are automatically resized and compressed before upload; you can adjust the defaults below.</small><ImageUploadSettings idPrefix="dashboard-product-images" value={productImageOptimizationSettings} onChange={setProductImageOptimizationSettings} disabled={busy} /><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input type="file" accept="image/*" multiple onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
+                <div className="field wide"><label>Product images (up to 12)</label><small className="subtle">Product pictures are automatically resized and compressed before upload; you can adjust the defaults below.</small><ImageUploadSettings idPrefix="dashboard-product-images" value={productImageOptimizationSettings} onChange={setProductImageOptimizationSettings} disabled={busy || Boolean(pendingProductImages)} /><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input type="file" accept="image/*" multiple disabled={busy || Boolean(pendingProductImages)} onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
                 {user?.role !== "vendor" && <><label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label><label className="admin-check"><input type="checkbox" name="featured" /> Featured</label></>}
               </>}
               {tab === "Admin users" && <>
@@ -888,7 +905,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
               {tab === "Delivery staff" && <>
                 <p className="subtle" style={{ marginBottom: 12 }}>Professional delivery staff management. Create, view, edit, activate/deactivate/suspend/reactivate accounts and review performance/history from existing order data. Assigned delivery area, invitation tokens, and dedicated COD/complaint reports require DB backup/migration and are pending.</p>
               </>}
-              <button className="button-primary wide" disabled={busy || (tab === "My products" && user?.role === "vendor" && !canAddVendorProduct)}>{busy ? "Saving…" : tab === "Admin users" ? "Create sub-admin" : tab === "Delivery staff" ? "Create delivery staff account" : `Add ${tab === "My products" ? "product" : tab.slice(0, -1)}`}</button>
+              <button className="button-primary wide" disabled={busy || Boolean(pendingProductImages) || (tab === "My products" && user?.role === "vendor" && !canAddVendorProduct)}>{busy ? "Saving…" : tab === "Admin users" ? "Create sub-admin" : tab === "Delivery staff" ? "Create delivery staff account" : `Add ${tab === "My products" ? "product" : tab.slice(0, -1)}`}</button>
             </form>}
             {tab === "Offers" ? <OfferManager canView={can("offers.view")} canAdd={can("offers.add")} canEdit={can("offers.edit")} canDelete={can("offers.delete")} legacyContent={items.length > 0
               ? <details className="legacy-offer-manager"><summary>Existing featured offer cards</summary><p className="subtle">These older single-card offers are kept separate from the new category menus.</p><div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div></details>
@@ -899,6 +916,14 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           </>}
       </section>
     </div>
+    {pendingProductImages && <ProductImageCropQueue
+      files={pendingProductImages}
+      onCancel={() => setPendingProductImages(null)}
+      onComplete={(files) => {
+        setPendingProductImages(null);
+        void processUploads(files, true);
+      }}
+    />}
   </div>;
 }
 
@@ -1548,6 +1573,9 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       if (reason !== null && window.confirm("Archive this category? Existing products and sub-categories will be preserved.")) void update(`${endpoint}/${item._id}`, "DELETE", { action: "archive", reason: reason.trim() });
     }}>Archive</button>}
     {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && ((tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit"))) && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
+    {tab === "Banners" && can("banners.delete") && <button className="inline-button" onClick={() => {
+      if (window.confirm("Delete this banner permanently?")) void update(`${endpoint}/${item._id}`, "DELETE");
+    }}>Delete banner</button>}
     {tab === "Categories" && can("categories.delete") && <><button className="inline-button" onClick={() => deleteCategory(item)}>Delete</button><button className="inline-button" onClick={() => reassignAndDeleteCategory(item)}>Reassign &amp; delete</button></>}
     {tab === "Announcements" && can("announcements.delete") && <button className="inline-button" onClick={() => {
       if (window.confirm("Delete this announcement?")) void update(`${endpoint}/${item._id}`, "DELETE");

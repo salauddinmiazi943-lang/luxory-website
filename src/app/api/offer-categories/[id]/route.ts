@@ -23,12 +23,19 @@ const productSchema = z.object({
 });
 const schema = z.object({
   name: localized.optional(),
+  campaignType: z.enum(["weekly", "monthly", "yearly", "occasion", "custom"]).optional(),
+  coverImage: z.union([cloudinaryUrl(), z.literal("")]).optional(),
+  startDate: z.string().datetime().nullable().optional().transform((value) => value ? new Date(value) : value),
+  endDate: z.string().datetime().nullable().optional().transform((value) => value ? new Date(value) : value),
   products: z.array(productSchema).max(100).optional(),
   active: z.boolean().optional(),
   order: z.number().int().optional(),
 }).superRefine((category, context) => {
   if (category.name && !category.name.en && !category.name.bn) {
     context.addIssue({ code: "custom", path: ["name"], message: "Add a category name in English or Bangla" });
+  }
+  if (category.startDate && category.endDate && category.startDate > category.endDate) {
+    context.addIssue({ code: "custom", path: ["endDate"], message: "End date must be on or after start date" });
   }
 });
 type Context = { params: Promise<{ id: string }> };

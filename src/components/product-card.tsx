@@ -81,6 +81,9 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
       <strong>{pricing.hasVariants && !pricing.selected ? "From " : ""}{formatBdt(pricing.current)}</strong>
       {pricing.discountPercent > 0 && <del>{formatBdt(pricing.original)}</del>}
     </div>
+    {pricing.discountPercent > 0 && <div className="subtle" style={{ fontSize: 12, marginTop: 3 }}>
+      Save {formatBdt(pricing.original - pricing.current)} · {pricing.discountPercent}% off
+    </div>}
     {variants.length > 0 ? <div className="product-card-variants" aria-label={t("productOption")}>
       {variants.map((variant) => <button type="button" key={variant._id ?? variant.label} className={`product-card-variant${selectedVariantId === variant._id ? " selected" : ""}`} aria-pressed={selectedVariantId === variant._id} disabled={variant.stock <= 0} onClick={() => setSelectedVariantId(variant._id ?? "")}>{variant.colorHex && <span className="colour-swatch" aria-hidden="true" style={{ background: variant.colorHex }} />}{variant.label}</button>)}
     </div> : null}
