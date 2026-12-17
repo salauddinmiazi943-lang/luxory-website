@@ -11,6 +11,7 @@ const localized = z.object({
 const offerLink = safeLink();
 const productSchema = z.object({
   _id: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  productId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   title: localized,
   media: z.array(cloudinaryUrl()).min(1).max(12),
   link: offerLink,
@@ -56,7 +57,8 @@ export async function PATCH(request: Request, { params }: Context) {
     if (parsed.data.products && Object.keys(parsed.data).length === 1) {
       const currentProducts = current.products ?? [];
       const currentById = new Map(currentProducts.map((product) => [String(product._id), product]));
-      const normalized = (product: { title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }) => JSON.stringify({
+      const normalized = (product: { productId?: unknown; title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }) => JSON.stringify({
+        productId: product.productId ? String(product.productId) : "",
         title: product.title, media: product.media, link: product.link, active: product.active, order: product.order,
       });
       const retainedProducts = parsed.data.products.filter((product) => product._id && currentById.has(product._id));

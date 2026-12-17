@@ -4,6 +4,7 @@ import { connectDb } from "@/lib/db";
 import { DeliverySettings } from "@/lib/models";
 import { hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, readJson } from "@/lib/http";
+import { mailConfigured } from "@/lib/mailer";
 
 const schema = z.object({
   auditFrequencyPercent: z.number().int().min(0).max(100).optional(),
@@ -18,19 +19,18 @@ const schema = z.object({
 });
 
 function normalize(settings: Record<string, unknown> | null) {
-  const inside = Number(settings?.insideDhakaCharge ?? settings?.defaultDeliveryCharge ?? 60);
   return {
     auditFrequencyPercent: Number(settings?.auditFrequencyPercent ?? 0),
-    deliveryChargeEnabled: settings?.deliveryChargeEnabled !== false,
-    insideDhakaCharge: Number.isFinite(inside) && inside >= 0 ? inside : 60,
-    outsideDhakaCharge: Number(settings?.outsideDhakaCharge ?? 120),
-    freeDeliveryEnabled: Boolean(settings?.freeDeliveryEnabled),
-    freeDeliveryThreshold: Number(settings?.freeDeliveryThreshold ?? 5000),
-    defaultDeliveryCharge: Number.isFinite(inside) && inside >= 0 ? inside : 60,
+    deliveryChargeEnabled: false,
+    insideDhakaCharge: 0,
+    outsideDhakaCharge: 0,
+    freeDeliveryEnabled: true,
+    freeDeliveryThreshold: 0,
+    defaultDeliveryCharge: 0,
     updatedAt: (settings?.updatedAt as Date | undefined) ?? null,
     notifications: {
       inSite: true,
-      emailConfigured: Boolean(process.env.DELIVERY_EMAIL_PROVIDER_URL && process.env.DELIVERY_EMAIL_API_KEY),
+      emailConfigured: mailConfigured(),
       smsConfigured: Boolean(process.env.DELIVERY_SMS_PROVIDER_URL && process.env.DELIVERY_SMS_API_KEY),
       externalDeliveryEnabled: false,
     },
@@ -86,7 +86,16 @@ export async function PATCH(request: Request) {
     }
     await connectDb();
     const set: Record<string, unknown> = { ...parsed.data, updatedBy: access.user.id };
-    if (typeof parsed.data.insideDhakaCharge === "number") set.defaultDeliveryCharge = parsed.data.insideDhakaCharge;
+    if (shippingFields.some((field) => parsed.data[field as keyof typeof parsed.data] !== undefined)) {
+      Object.assign(set, {
+        deliveryChargeEnabled: false,
+        insideDhakaCharge: 0,
+        outsideDhakaCharge: 0,
+        freeDeliveryEnabled: true,
+        freeDeliveryThreshold: 0,
+        defaultDeliveryCharge: 0,
+      });
+    }
     const settings = await DeliverySettings.findOneAndUpdate(
       {},
       { $set: set },

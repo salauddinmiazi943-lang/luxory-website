@@ -11,10 +11,16 @@ import { ProductContactProvider } from "@/components/product-contact-context";
 import { FloatingContactButtons } from "@/components/floating-contact-buttons";
 
 export const metadata: Metadata = {
-  title: { default: "Luxora Global Trade | Premium Quality Products", template: "%s | Luxora Global Trade" },
-  description: "Discover premium quality products at Luxora Global Trade. Committed to faith, honesty, and high-quality products.",
+  title: { default: "Luxora Global Trade | Sarees from India", template: "%s | Luxora Global Trade" },
+  description: "Shop India-sourced Katan, silk, and cotton sarees from Laksham, Bangladesh. Free nationwide delivery and Cash on Delivery.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"),
   icons: { icon: "/images/logo/luxora-logo.png", apple: "/images/logo/luxora-logo.png" },
+  openGraph: {
+    type: "website",
+    siteName: "Luxora Global Trade",
+    title: "Luxora Global Trade | Sarees from India",
+    description: "Shop India-sourced Katan, silk, and cotton sarees with free nationwide delivery and Cash on Delivery.",
+  },
 };
 
 export const viewport: Viewport = {

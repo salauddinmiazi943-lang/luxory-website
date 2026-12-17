@@ -167,6 +167,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [vendorProductAccess, setVendorProductAccess] = useState<VendorProductAccess | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [overviewDetails, setOverviewDetails] = useState<Json>({});
   const [productRecyclePage, setProductRecyclePage] = useState(1);
   const [productRecyclePages, setProductRecyclePages] = useState(1);
   const [productRecycleTotal, setProductRecycleTotal] = useState(0);
@@ -187,6 +188,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [productUnit, setProductUnit] = useState<ProductUnit>("piece");
   const [selectedProductCategory, setSelectedProductCategory] = useState("");
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
+  const [categoryAttributes, setCategoryAttributes] = useState<CategoryAttributeDefinition[]>([]);
   const itemsCache = useRef<Map<string, Item[]>>(new Map());
   const router = useRouter();
 
@@ -280,6 +282,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           const data = await readJson(response, "summary");
           if (!response.ok) throw new Error(errorText(data) || "Could not load dashboard");
           setCounts(toCountRecord(data));
+          setOverviewDetails(data);
         } else {
           const [products, orders] = await Promise.all([fetchDashboard("/api/products?limit=1"), fetchDashboard("/api/orders")]);
           const productData = await readJson(products, "products").catch((): Json => ({}));
@@ -418,8 +421,16 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     return () => window.clearTimeout(timer);
   }, [user, tab, load]);
   async function submitForm(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setNotice(""); setBusy(true);
     const formElement = event.currentTarget;
+    event.preventDefault();
+    if (!formElement.checkValidity()) {
+      formElement.classList.add("was-validated");
+      setError("Please complete the required fields highlighted below.");
+      setNotice("");
+      return;
+    }
+    formElement.classList.remove("was-validated");
+    setError(""); setNotice(""); setBusy(true);
     const form = new FormData(formElement);
     const text = (field: string) => ({ en: String(form.get(`${field}En`) ?? "").trim(), bn: String(form.get(`${field}Bn`) ?? "").trim() });
     try {
@@ -428,17 +439,6 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       if (tab === "Categories") {
         endpoint = "/api/categories";
         const parentCategory = String(form.get("parentCategory") ?? "").trim();
-        const attributeDefinitionsText = String(form.get("attributeDefinitions") ?? "").trim();
-        let attributeDefinitions: Record<string, unknown>[] | undefined;
-        if (attributeDefinitionsText) {
-          try {
-            const parsedAttributes = JSON.parse(attributeDefinitionsText) as unknown;
-            if (!Array.isArray(parsedAttributes)) throw new Error("Attribute definitions must be a JSON array.");
-            attributeDefinitions = parsedAttributes as Record<string, unknown>[];
-          } catch (reason) {
-            throw new Error(reason instanceof Error ? reason.message : "Invalid attribute definitions JSON.");
-          }
-        }
         body = {
           name: text("name"),
           image,
@@ -447,7 +447,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           isFeatured: form.get("isFeatured") === "on",
           active: form.get("active") === "on",
           order: Number(form.get("order") || 0),
-          ...(attributeDefinitions ? { attributeDefinitions } : {}),
+          ...(categoryAttributes.length ? { attributeDefinitions: categoryAttributes } : {}),
         };
       } else if (tab === "Banners") {
         if (!bannerMedia.length) throw new Error("Upload at least one banner image or video before adding the banner.");
@@ -538,7 +538,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           : result.error || "Could not save");
       }
       const savedItem = (result as { item?: Item }).item;
-      formElement.reset(); setImage(""); setImages([]); setBannerMedia([]); setProductVariants([]); setProductUnit("piece"); setSelectedProductCategory(""); setSelectedPermissions([]);
+      formElement.reset(); setImage(""); setImages([]); setBannerMedia([]); setProductVariants([]); setProductUnit("piece"); setSelectedProductCategory(""); setSelectedPermissions([]); setCategoryAttributes([]);
       await load(tab);
       if (tab === "Banners") {
         if (!savedItem?._id) {
@@ -695,6 +695,12 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     || Boolean(vendorProductAccess?.productAddEnabled && vendorProductCategories.length > 0 && !vendorProductLimitReached);
 
   const title = kind === "admin" ? "Store administration" : "Vendor studio";
+  const recentOrders = Array.isArray(overviewDetails.recentOrders)
+    ? overviewDetails.recentOrders as Array<{ id: string; customer: string; total: number; status: string; createdAt?: string }>
+    : [];
+  const lowStockProducts = Array.isArray(overviewDetails.lowStockProducts)
+    ? overviewDetails.lowStockProducts as Array<{ id: string; title?: { en?: string; bn?: string }; stock?: number; variants?: Array<{ label: string; stock: number }> }>
+    : [];
   if (!user) {
     if (loading) return <div className="page-shell">Loading dashboard…</div>;
     return <div className="page-shell"><p className="form-error" role="alert">{error || "Could not verify access."}</p><button className="button-secondary" onClick={() => window.location.reload()}>Try again</button></div>;
@@ -702,7 +708,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   return <div className="page-shell dashboard-page">
     <header className="dashboard-heading">
       <div>
-        <p className="eyebrow">ESHOP WORKSPACE</p>
+        <p className="eyebrow">LUXORA GLOBAL TRADE</p>
         <h1>{title}</h1>
         <p>{kind === "admin" ? "Manage your store, products, and orders in one place." : "Manage your listings, orders, and vendor profile in one place."}</p>
       </div>
@@ -765,7 +771,13 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       <section className="dashboard-card">
         <div className="dashboard-card-heading"><div><p>MANAGE YOUR STORE</p><h2>{tab}</h2></div></div>
         {error && <p className="form-error">{error}</p>}{notice && <p className="form-success">{notice}</p>}
-        {loading ? <p className="subtle">Loading…</p> : tab === "Overview" ? <div className="stat-grid">{Object.entries(counts).map(([key, value]) => <div className="stat-card" key={key}><span>{key.replace(/[A-Z]/g, (letter) => ` ${letter}`).replace(/^./, (letter) => letter.toUpperCase())}</span><strong>{value}</strong></div>)}</div>
+        {loading ? <p className="subtle">Loading…</p> : tab === "Overview" ? <div className="stack">
+          <div className="stat-grid">{Object.entries(counts).filter(([key]) => ["orders","sales","revenue","products","vendors","pendingApplications"].includes(key)).map(([key, value]) => <div className="stat-card" key={key}><span>{key === "revenue" ? "Delivered revenue (৳)" : key.replace(/[A-Z]/g, (letter) => ` ${letter}`).replace(/^./, (letter) => letter.toUpperCase())}</span><strong>{key === "revenue" ? Number(value).toLocaleString("en-BD") : value}</strong></div>)}</div>
+          {kind === "admin" && <div className="dashboard-grid">
+            <div className="dashboard-card stack"><h3>Recent orders</h3>{recentOrders.length === 0 ? <p className="subtle">No recent orders.</p> : <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Order</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody>{recentOrders.map((order) => <tr key={order.id}><td>#{order.id.slice(-8).toUpperCase()}</td><td>{order.customer}</td><td><span className="status-pill">{order.status}</span></td><td>৳{Number(order.total || 0).toLocaleString("en-BD")}</td></tr>)}</tbody></table></div>}</div>
+            <div className="dashboard-card stack"><h3>Low-stock alerts</h3>{lowStockProducts.length === 0 ? <p className="subtle">No low-stock products.</p> : <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Product</th><th>Stock</th></tr></thead><tbody>{lowStockProducts.map((product) => <tr key={product.id}><td>{product.title?.en || product.title?.bn || "Untitled product"}</td><td>{product.variants?.length ? product.variants.map((variant) => `${variant.label}: ${variant.stock}`).join(" · ") : `${product.stock ?? 0} units`}</td></tr>)}</tbody></table></div>}</div>
+          </div>}
+        </div>
           : tab === "Profile" ? user?.role === "vendor" ? <VendorProfile /> : <div><p><strong>{user?.name}</strong></p><p>{user?.email}</p><p className="subtle">Role: {user?.role}</p></div>
           : tab === "Password" ? <ChangePasswordPanel />
           : tab === "Homepage Content" ? <AdminHomepageContent canEdit={can("homepage_content.view") && can("homepage_content.edit")} />
@@ -795,13 +807,25 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           : <>
             {["Categories", "Banners", "Products", "My products", "Admin users"].includes(tab)
               && (tab === "Categories" ? can("categories.add") : tab === "Banners" ? can("banners.add") : tab === "Products" ? can("products.add") : tab === "My products" ? user.role === "vendor" : user.role === "super_admin")
-              && <form className="admin-form" onSubmit={submitForm}>
+              && <form className="admin-form" noValidate onSubmit={submitForm}>
               {tab === "Categories" && <span className="category-actions">
                 <div className="field"><label>Category name (English)</label><input name="nameEn" required maxLength={200} /></div><div className="field"><label>Category name (বাংলা)</label><input name="nameBn" maxLength={200} /></div>
                 <div className="field"><label>Parent category (optional, for sub-category)</label><select name="parentCategory" defaultValue=""><option value="">None</option>{categories.map((category) => <option key={category._id} value={category._id}>{category.name?.en || category.name?.bn || category._id}</option>)}</select></div>
                 <div className="field"><label>Default product options</label><select name="variantTemplate" defaultValue=""><option value="">Detect from category name</option>{VARIANT_TEMPLATE_KEYS.filter((key) => key !== "standard_default").map((key) => <option key={key} value={key}>{variantTemplateForKey(key).label}</option>)}</select><small className="subtle">These suggested options appear when this category is selected for a new product.</small></div>
                 <div className="field"><label>Order / Priority</label><input name="order" type="number" defaultValue={0} /></div>
-                <div className="field wide"><label>Dynamic attribute definitions (JSON)</label><textarea name="attributeDefinitions" rows={8} placeholder="Enter a JSON array of attribute definitions" /><small className="subtle">Types: text, number, select, multiselect, boolean, colour. Select/colour options use an options array.</small></div>
+                <div className="field wide">
+                  <label>Dynamic product attributes</label>
+                  {categoryAttributes.map((attribute, index) => (
+                    <div className="form-grid" key={`${attribute.key}-${index}`} style={{ alignItems: "end", marginBottom: 8 }}>
+                      <label className="field">Key<input value={attribute.key} maxLength={80} onChange={(event) => setCategoryAttributes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item))} /></label>
+                      <label className="field">English label<input value={attribute.name.en} maxLength={120} onChange={(event) => setCategoryAttributes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: { ...item.name, en: event.target.value } } : item))} /></label>
+                      <label className="field">Type<select value={attribute.type} onChange={(event) => setCategoryAttributes((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, type: event.target.value as CategoryAttributeDefinition["type"] } : item))}><option value="text">Text</option><option value="number">Number</option><option value="select">Single choice</option><option value="multiselect">Multiple choice</option><option value="boolean">Yes / No</option><option value="colour">Colour</option></select></label>
+                      <button type="button" className="inline-button" onClick={() => setCategoryAttributes((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
+                    </div>
+                  ))}
+                  <button type="button" className="button-secondary" onClick={() => setCategoryAttributes((current) => [...current, { key: "", name: { en: "" }, type: "text", required: false, active: true }])}>+ Add attribute</button>
+                  <small className="subtle">Add customer-facing fields for products in this category. No JSON entry is required.</small>
+                </div>
                 <div className="field wide"><label>Category image / icon</label><ImageUploadSettings idPrefix="dashboard-category-image" value={imageOptimizationSettings} onChange={setImageOptimizationSettings} disabled={busy} /><input type="file" accept="image/*" onChange={(event) => uploadFile(event)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{image && <><small className="subtle">Image uploaded</small><div className="product-image-previews"><div className="product-image-preview category-image-preview"><Image src={image} alt="Uploaded category image preview" width={224} height={176} unoptimized /><button type="button" disabled={busy} onClick={() => setImage("")}>Remove image</button></div></div></>}</div>
                 <label className="admin-check"><input type="checkbox" name="isFeatured" /> Show in homepage category strip (Featured)</label>
                 <label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label>
@@ -1472,7 +1496,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         </>}
         {tab !== "Announcements" && <td><span className="status-pill">{tab === "Categories" && item.archived === true ? "archived" : item.active === false ? "inactive" : "active"}</span></td>}
         {tab === "Products" && <td><span className="status-pill">{item.approved === false ? "pending review" : "approved"}</span>{can("products.approve") && <button className="inline-button" onClick={() => void update(`/api/products/${item._id}`, "PATCH", { approved: item.approved === false, active: item.approved === false })}>{item.approved === false ? "Approve" : "Unapprove"}</button>}</td>}
-        <td>{tab !== "Featured products" && ((tab === "Categories" && can("categories.edit")) || (tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || ((tab === "Products" || tab === "My products") && can("products.edit"))) && <button className="inline-button" onClick={() => {
+        <td>{tab !== "Featured products" && ((tab === "Categories" && can("categories.edit")) || (tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || (tab === "Announcements" && can("announcements.edit")) || ((tab === "Products" || tab === "My products") && can("products.edit"))) && <button className="inline-button" onClick={() => {
       if (tab === "Categories") {
         const name = item.name as { en?: string; bn?: string };
         const en = window.prompt("Category name in English", name?.en ?? "");
@@ -1487,26 +1511,13 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (variantTemplate === null) return;
         const isFeatured = window.prompt("Show in homepage category strip? (yes/no)", item.isFeatured ? "yes" : "no");
         if (isFeatured === null) return;
-        const attributeDefinitionsJson = window.prompt("Dynamic attribute definitions JSON (leave as is; use [] to remove)", JSON.stringify(item.attributeDefinitions ?? [], null, 2));
-        if (attributeDefinitionsJson === null) return;
-        let attributeDefinitions: CategoryAttributeDefinition[] | undefined;
-        try {
-          if (attributeDefinitionsJson.trim()) {
-            const parsedAttributes = JSON.parse(attributeDefinitionsJson) as unknown;
-            if (!Array.isArray(parsedAttributes)) throw new Error("Attribute definitions must be a JSON array.");
-            attributeDefinitions = parsedAttributes as CategoryAttributeDefinition[];
-          }
-        } catch (reason) {
-          setError(reason instanceof Error ? reason.message : "Invalid attribute definitions JSON.");
-          return;
-        }
         void update(`${endpoint}/${item._id}`, "PATCH", {
           name: { en, bn },
           parentCategory: parentCategory.trim() || undefined,
           variantTemplate: variantTemplate.trim(),
           order: Number(order),
           isFeatured: /^y(es)?|true|1$/i.test(isFeatured.trim()),
-          ...(attributeDefinitions ? { attributeDefinitions } : {}),
+          attributeDefinitions: item.attributeDefinitions ?? [],
         });
       } else if (tab === "Banners") {
         const title = item.title as { en?: string; bn?: string };
@@ -1561,6 +1572,25 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
         if (order === null) return;
         const image = window.prompt("Cloudinary image URL", String(item.image ?? ""));
         if (image !== null) void update(`${endpoint}/${item._id}`, "PATCH", { title: { en, bn }, subtitle: { en: subtitleEn, bn: subtitleBn }, link, order: Number(order), ...(image.trim() ? { image: image.trim() } : {}) });
+      } else if (tab === "Announcements") {
+        const announcementTitle = item.title as { en?: string; bn?: string } | undefined;
+        const en = window.prompt("Announcement text in English", announcementTitle?.en ?? "");
+        if (en === null) return;
+        const bn = window.prompt("Announcement text in Bangla", announcementTitle?.bn ?? "");
+        if (bn === null) return;
+        if (!en.trim() && !bn.trim()) {
+          setError("Enter the announcement in English or Bangla.");
+          return;
+        }
+        const link = window.prompt("Destination link (optional)", String(item.link ?? ""));
+        if (link === null) return;
+        const order = window.prompt("Sort order", String(item.order ?? 0));
+        if (order === null) return;
+        void update(`${endpoint}/${item._id}`, "PATCH", {
+          title: { en: en.trim(), bn: bn.trim() },
+          link: link.trim() || "/products",
+          order: Number(order),
+        });
       } else {
         setEditingProduct(item);
       }
@@ -1572,7 +1602,7 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       const reason = window.prompt("Archive reason (optional)", "");
       if (reason !== null && window.confirm("Archive this category? Existing products and sub-categories will be preserved.")) void update(`${endpoint}/${item._id}`, "DELETE", { action: "archive", reason: reason.trim() });
     }}>Archive</button>}
-    {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && ((tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit"))) && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
+    {tab !== "Categories" && tab !== "Featured products" && tab !== "My products" && ((tab === "Banners" && can("banners.edit")) || (tab === "Offers" && can("offers.edit")) || (tab === "Announcements" && can("announcements.edit"))) && <button className="inline-button" onClick={() => void update(`${endpoint}/${item._id}`, "PATCH", { active: item.active === false })}>{item.active === false ? "Activate" : "Deactivate"}</button>}
     {tab === "Banners" && can("banners.delete") && <button className="inline-button" onClick={() => {
       if (window.confirm("Delete this banner permanently?")) void update(`${endpoint}/${item._id}`, "DELETE");
     }}>Delete banner</button>}
@@ -1619,7 +1649,12 @@ function DataTable({ tab, items, update, can, categories, vendors, userRole, use
       </label>
       <button className="button-secondary" onClick={() => void update("/api/admin/delivery-settings", "PATCH", { auditFrequencyPercent: auditFrequency })}>Save audit frequency</button>
       <p>Each order is sampled at most once after a successful delivery update. Sampling creates an admin review request only.</p>
-      <p>In-site notifications: available · Email provider: {notificationProviders?.emailConfigured ? "configured (sending not enabled)" : "not configured"} · SMS provider: {notificationProviders?.smsConfigured ? "configured (sending not enabled)" : "not configured"}</p>
+      <p>In-site notifications: available.</p>
+      <p>SMTP email: {notificationProviders ? notificationProviders.emailConfigured ? "configured" : "not configured" : "checking configuration"}.</p>
+      {!notificationProviders?.emailConfigured && <p className="form-error" role="alert">Email is unavailable until SMTP_HOST, SMTP_USER, and SMTP_PASS are configured on the server. SMTP_PORT and SMTP_FROM are optional.</p>}
+      <p>SMS provider credentials: {notificationProviders ? notificationProviders.smsConfigured ? "configured" : "not configured" : "checking configuration"}.</p>
+      {!notificationProviders?.smsConfigured && <p className="form-error" role="alert">SMS is unavailable. Configure DELIVERY_SMS_PROVIDER_URL and DELIVERY_SMS_API_KEY on the server. Keep API keys secret and never prefix them with NEXT_PUBLIC_.</p>}
+      <p>Delivery status updates currently appear in the customer account; external delivery email/SMS sending requires a provider integration.</p>
     </section>}
     <table className="data-table"><thead><tr><th>Order</th><th>Customer / items</th><th>Total</th><th>Status / verification</th><th>Delivery management</th></tr></thead><tbody>{items.map((item) => {
     const itemLines = item.items ?? [];
@@ -1994,7 +2029,7 @@ function RewardsVouchersMonitor() {
 
     <div className="dashboard-card stack"><h3>Recent coin transactions</h3>
       <div style={{ overflowX: "auto" }}><table className="admin-table"><thead><tr><th>Time</th><th>User</th><th>Type</th><th>Amount</th><th>Description</th></tr></thead><tbody>
-        {(data?.recentTransactions ?? []).length === 0 ? <tr><td colSpan={5} className="subtle">No transactions.</td></tr> : (data?.recentTransactions ?? []).map((tx) => <tr key={tx._id}><td>{tx.createdAt ? new Date(tx.createdAt).toLocaleString() : "-"}</td><td>{tx.user ? `${tx.user.name || ""} (${tx.user.email || ""})` : "-"}</td><td>{tx.type}</td><td style={{ color: tx.amount < 0 ? "#b91c1c" : "#166534" }}>{tx.amount > 0 ? "+" : ""}{tx.amount}</td><td>{tx.description || "-"}</td></tr>)}
+        {(data?.recentTransactions ?? []).length === 0 ? <tr><td colSpan={5} className="subtle">No transactions.</td></tr> : (data?.recentTransactions ?? []).map((tx) => <tr key={tx._id}><td>{tx.createdAt ? new Date(tx.createdAt).toLocaleString() : "-"}</td><td>{tx.user ? `${tx.user.name || ""} (${tx.user.email || ""})` : "-"}</td><td>{tx.type === "admin_adjust" ? <><strong>Manual reward adjustment</strong><br /><span className="subtle">Recorded adjustment · not deleted</span></> : tx.type}</td><td style={{ color: tx.amount < 0 ? "#b91c1c" : "#166534" }}>{tx.amount > 0 ? "+" : ""}{tx.amount} coins</td><td>{tx.description || "-"}</td></tr>)}
       </tbody></table></div>
     </div>
 
@@ -2024,7 +2059,8 @@ type StockMovementRow = {
   variantLabel?: string;
   note?: string;
   createdAt?: string;
-  productId?: { title?: { en?: string }; slug?: string; unit?: string } | null;
+  productId?: { title?: { en?: string }; slug?: string; unit?: string; deletedAt?: string } | null;
+  productTitle?: string;
   actorId?: { name?: string; email?: string } | null;
 };
 
@@ -2079,7 +2115,7 @@ function StockMovementsMonitor() {
       <div style={{ overflowX: "auto" }}><table className="admin-table"><thead><tr><th>Time</th><th>Product</th><th>Option</th><th>Change</th><th>Before to After</th><th>Reason</th><th>By</th><th>Note</th></tr></thead><tbody>
         {rows.length === 0 ? <tr><td colSpan={8} className="subtle">No stock movements recorded yet.</td></tr> : rows.map((row) => <tr key={row._id}>
           <td>{row.createdAt ? new Date(row.createdAt).toLocaleString() : "-"}</td>
-          <td>{row.productId?.title?.en || "-"}</td>
+          <td>{row.productId?.deletedAt ? <><strong>{row.productId.title?.en || row.productTitle || "Deleted product"}</strong><br /><span className="status-pill">Deleted product · historical stock log</span></> : (row.productId?.title?.en || row.productTitle || "Deleted product (removed)")}</td>
           <td>{row.variantLabel || "-"}</td>
           <td style={{ color: row.delta < 0 ? "#b91c1c" : "#166534", fontWeight: 600 }}>{row.delta > 0 ? "+" : ""}{row.delta}</td>
           <td>{row.stockBefore ?? "-"} &rarr; {row.stockAfter ?? "-"}</td>

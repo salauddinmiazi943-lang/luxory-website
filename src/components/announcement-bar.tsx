@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useStore } from "@/components/store-context";
+import { isRomanizedBengali } from "@/lib/localization";
 
 type Announcement = {
   _id: string;
@@ -12,6 +14,7 @@ type Announcement = {
 };
 
 export function AnnouncementBar() {
+  const { locale } = useStore();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
 
   useEffect(() => {
@@ -27,9 +30,12 @@ export function AnnouncementBar() {
 
   if (announcements.length === 0) return null;
   const displayAnnouncements = announcements.flatMap((item) => {
-    const titles = [item.title?.en?.trim(), item.title?.bn?.trim()]
-      .filter((title): title is string => Boolean(title));
-    return titles.map((title, languageIndex) => ({ item, title, languageIndex }));
+    const localized = locale === "bn" ? item.title?.bn?.trim() : item.title?.en?.trim();
+    const hasBengali = Boolean(localized && /[\u0980-\u09ff]/.test(localized));
+    const romanizedBengali = Boolean(localized && isRomanizedBengali(localized));
+    const clean = Boolean(localized && !localized.includes("?") && !romanizedBengali && (locale === "en" ? !hasBengali : hasBengali));
+    if (!clean || !localized) return [];
+    return [{ item, title: localized }];
   });
   if (displayAnnouncements.length === 0) return null;
   // একটি group-কে এতটুকু চওড়া করুন যাতে পুরো bar ভরে যায় — নাহলে খুব কম item হলে
@@ -44,10 +50,10 @@ export function AnnouncementBar() {
         <div className="announcement-track" aria-live="off">
           {[0, 1].map((copy) => (
             <div className="announcement-group" key={copy} aria-hidden={copy === 1 || undefined}>
-              {fill.map(({ item, title, languageIndex }, index) => {
+              {fill.map(({ item, title }, index) => {
                 return (
                   <Link
-                    key={`${copy}-${item._id}-${languageIndex}-${index}`}
+                    key={`${copy}-${item._id}-${index}`}
                     href={item.link || "/products"}
                     className="announcement-item"
                     aria-label={title}

@@ -3,35 +3,34 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useState } from "react";
-import { ArrowRight, Truck, Sparkles, Gift, Crown } from "lucide-react";
+import { Truck, Sparkles, Gift, Crown } from "lucide-react";
 import { useStore } from "@/components/store-context";
 import { ProductSection } from "@/components/product-section";
 import { HomeCategorySections } from "@/components/home-category-sections";
 import { HeroSlider } from "@/components/hero-slider";
 import { OfferCategoriesSection } from "@/components/offer-categories-section";
 import { HERO_AUTOPLAY_MS, HERO_TRANSITION_MS, type HeroSlide } from "@/config/banners";
-import type { HomepageContent } from "@/lib/homepage-content";
+import { normalizeHomepageLink, type HomepageContent } from "@/lib/homepage-content";
 import { isVideoMediaUrl } from "@/lib/media";
+import { containsOfferClaims, containsUnsupportedCatalogClaims, localizedValue } from "@/lib/localization";
 
 type Banner = { _id: string; image: string; media?: string[]; title: { en: string; bn?: string }; subtitle: { en: string; bn?: string }; buttonText?: { en?: string; bn?: string }; link?: string; bgColor?: string };
 type Category = { _id: string; slug: string; name: { en: string; bn?: string }; image?: string; isActive?: boolean; order?: number };
-type Offer = { _id: string; title?: { en?: string; bn?: string }; subtitle?: { en?: string; bn?: string }; image?: string; link?: string };
 const promotionIcons = [Truck, Sparkles, Gift];
 
 function localizedText(value: { en?: string; bn?: string } | undefined, locale: "en" | "bn") {
-  return (locale === "bn" ? value?.bn : value?.en) || value?.en || value?.bn || "";
+  return localizedValue(value, locale);
 }
 
 export function HomeStorefront() {
   const { t, locale } = useStore();
   const [banners, setBanners] = useState<Banner[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [offers, setOffers] = useState<Offer[]>([]);
   const [homepageContent, setHomepageContent] = useState<HomepageContent>({ promotions: [], campaign: null });
   const [now, setNow] = useState<number | null>(null);
   const [storeError, setStoreError] = useState(false);
   const [contentError, setContentError] = useState(false);
-  const [offersError, setOffersError] = useState(false);
+  const [hasOfferProducts, setHasOfferProducts] = useState(false);
   useEffect(() => {
     Promise.all([
       fetch("/api/banners").then((response) => response.ok ? response.json() as Promise<{ items: Banner[] }> : Promise.reject(new Error("Could not load banners"))),
@@ -52,19 +51,15 @@ export function HomeStorefront() {
   }, []);
   useEffect(() => {
     let active = true;
-    fetch("/api/offers", { cache: "no-store" })
+    fetch("/api/products?sort=offer&limit=1")
       .then(async (response) => {
-        if (!response.ok) throw new Error("Could not load active offers");
-        return await response.json() as { items?: Offer[] };
+        if (!response.ok) throw new Error("Could not check current offers");
+        return response.json() as Promise<{ total?: number }>;
       })
       .then((result) => {
-        if (active) setOffers(result.items ?? []);
+        if (active) setHasOfferProducts((result.total ?? 0) > 0);
       })
-      .catch((error: unknown) => {
-        if (!active) return;
-        console.error("Could not load active offers.", error);
-        setOffersError(true);
-      });
+      .catch((reason: unknown) => console.error("Could not check current offers.", reason));
     return () => { active = false; };
   }, []);
   const campaignEndDate = homepageContent.campaign?.endDate;
@@ -77,7 +72,10 @@ export function HomeStorefront() {
   const remaining = now !== null && Number.isFinite(endTime) ? Math.max(0, endTime - now) : 0;
   const campaignVisible = Boolean(homepageContent.campaign)
     && !(campaignEndDate && now !== null && Number.isFinite(endTime) && endTime <= now);
-  const managed: HeroSlide[] = banners.flatMap((banner) => {
+  const managed: HeroSlide[] = banners.filter((banner) => {
+    const text = [banner.title?.en, banner.title?.bn, banner.subtitle?.en, banner.subtitle?.bn];
+    return !containsUnsupportedCatalogClaims(...text) && (hasOfferProducts || !containsOfferClaims(...text));
+  }).flatMap((banner) => {
     const title = banner.title?.[locale] || "";
     const media = banner.media?.length ? banner.media : [banner.image];
     return media.map((src, index) => ({
@@ -86,18 +84,17 @@ export function HomeStorefront() {
       mobileImage: src,
       mediaType: isVideoMediaUrl(src) ? "video" : "image",
       alt: title || (locale === "bn" ? "স্টোর ব্যানার" : "Store banner"),
-      categoryUrl: banner.link?.trim() ? banner.link : "/products",
+      categoryUrl: banner.link?.trim() ? normalizeHomepageLink(banner.link) : "/products",
       title: banner.title,
       subtitle: banner.subtitle,
       buttonText: banner.buttonText,
     }));
   });
   const slides = managed;
-  const visibleOffers = offers.filter((offer) =>
-    localizedText(offer.title, locale).trim()
-    || localizedText(offer.subtitle, locale).trim()
-    || offer.image?.trim(),
-  );
+  const promotions = homepageContent.promotions.filter((promotion) => !containsUnsupportedCatalogClaims(
+    promotion.eyebrow?.en, promotion.eyebrow?.bn, promotion.title?.en, promotion.title?.bn,
+    promotion.description?.en, promotion.description?.bn,
+  ));
   return <>
     <HeroSlider
       slides={slides}
@@ -116,34 +113,11 @@ export function HomeStorefront() {
     <OfferCategoriesSection />
     {storeError && <p className="wrap catalog-notice" role="status">{t("catalogUnavailable")}</p>}
     {contentError && <p className="wrap catalog-notice" role="status">{t("homepageContentUnavailable")}</p>}
-    {offersError && <p className="wrap catalog-notice" role="status">{locale === "bn" ? "অফার লোড করা যায়নি।" : "Offers could not be loaded."}</p>}
-    {visibleOffers.length > 0 && <section className="section wrap store-offers" aria-labelledby="store-offers-title">
-      <div className="section-heading">
-        <div><p className="eyebrow">{t("featuredOffers")}</p><h2 id="store-offers-title">{t("todayOffer")}</h2></div>
-        <Link className="text-link" href="/products?discounted=true">{t("viewAllOffers")} <ArrowRight size={16} /></Link>
-      </div>
-      <div className="store-offer-grid">
-        {visibleOffers.map((offer) => {
-          const title = localizedText(offer.title, locale);
-          const subtitle = localizedText(offer.subtitle, locale);
-          const image = offer.image?.trim();
-          return <Link className="store-offer-card" href={offer.link?.trim() || "/products?discounted=true"} key={offer._id}>
-            {image && <span className="store-offer-image">
-              <Image src={image} alt={title || t("todayOffer")} fill sizes="(max-width: 650px) 100vw, (max-width: 900px) 50vw, 33vw" unoptimized />
-            </span>}
-            <span className="store-offer-copy">
-              <strong>{title || subtitle || t("todayOffer")}</strong>
-              {title && subtitle && <span>{subtitle}</span>}
-            </span>
-          </Link>;
-        })}
-      </div>
-    </section>}
     {(categories.length > 0) && <section className="hero-category-strip" aria-label={t("categories")}>
       <div className="wrap hero-category-strip-inner">
         <div className="hero-category-row">
           {categories.slice(0, 8).map((category) => {
-            const name = category.name[locale] || category.name.en;
+            const name = localizedValue(category.name, locale);
             return <Link className="hero-category-card" key={`hero-cat-${category._id}`} href={`/category/${category.slug}`}>
               <span className="hero-category-image">
                 {category.image?.startsWith("https://res.cloudinary.com/") ? <Image src={category.image} alt={name} width={140} height={140} unoptimized style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <span className="hero-category-fallback" aria-hidden="true">{(name || "C").slice(0, 1)}</span>}
@@ -155,8 +129,8 @@ export function HomeStorefront() {
         <div className="hero-category-badge" aria-label={t("categoryCount")}><Crown size={18} aria-hidden="true" /><span>{categories.length.toLocaleString(locale === "bn" ? "bn-BD" : "en-US")} {t("categoryCount")}</span></div>
       </div>
     </section>}
-    {homepageContent.promotions.length > 0 && <div className="wrap promo-grid">
-      {homepageContent.promotions.map((promotion, index) => {
+    {promotions.length > 0 && <div className="wrap promo-grid">
+      {promotions.map((promotion, index) => {
         const Icon = promotionIcons[index % promotionIcons.length];
         const card = <>
           {promotion.eyebrow[locale] && <p>{localizedText(promotion.eyebrow, locale)}</p>}

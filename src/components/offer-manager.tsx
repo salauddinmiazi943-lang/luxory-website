@@ -14,11 +14,18 @@ import { isVideoMediaUrl } from "@/lib/media";
 
 type OfferProduct = {
   _id?: string;
+  productId?: string;
   title: { en: string; bn: string };
   media: string[];
   link: string;
   active: boolean;
   order: number;
+};
+type OfferCatalogProduct = {
+  _id: string;
+  slug: string;
+  title: LocalizedText;
+  images?: string[];
 };
 type OfferCategory = {
   _id: string;
@@ -68,6 +75,7 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
   canDelete?: boolean;
 }) {
   const [categories, setCategories] = useState<OfferCategory[]>([]);
+  const [catalogProducts, setCatalogProducts] = useState<OfferCatalogProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -103,6 +111,21 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
       }
     }
     void loadCategories();
+    return () => { active = false; };
+  }, [canView]);
+
+  useEffect(() => {
+    if (!canView) return;
+    let active = true;
+    fetch("/api/products?limit=48", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json() as { items?: OfferCatalogProduct[]; error?: string };
+        if (!response.ok) throw new Error(result.error || "Could not load catalog products.");
+        if (active) setCatalogProducts(result.items ?? []);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load catalog products.");
+      });
     return () => { active = false; };
   }, [canView]);
 
@@ -441,6 +464,18 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
       </div>}
       {productDraft && productCategoryId === category._id && <form className="admin-form offer-product-editor" onSubmit={saveProduct}>
         <h4 className="wide">{editingProductId ? "Edit offer product" : "Add offer product"}</h4>
+        <div className="field wide"><label htmlFor="offer-product-catalog">Link to a store product (optional)</label><select id="offer-product-catalog" value={productDraft.productId ?? ""} onChange={(event) => {
+          const selected = catalogProducts.find((product) => product._id === event.target.value);
+          setProductDraft((current) => current ? {
+            ...current,
+            productId: selected?._id,
+            ...(selected ? {
+              title: { en: selected.title.en, bn: selected.title.bn ?? "" },
+              link: `/products/${encodeURIComponent(selected.slug)}`,
+              media: (selected.images ?? []).filter((url) => url.startsWith("https://res.cloudinary.com/")).slice(0, 12),
+            } : {}),
+          } : current);
+        }}><option value="">Choose a saree product or enter offer details manually</option>{catalogProducts.map((product) => <option key={product._id} value={product._id}>{product.title.en}</option>)}</select><small className="subtle">Selecting a catalog product fills its name, product page, and pictures so the offer links to the real item.</small></div>
         <div className="field"><label htmlFor="offer-product-en">Product name (English)</label><input id="offer-product-en" required maxLength={160} value={productDraft.title.en} onChange={(event) => setProductDraft((current) => current ? { ...current, title: { ...current.title, en: event.target.value } } : current)} /></div>
         <div className="field"><label htmlFor="offer-product-bn">Product name (বাংলা)</label><input id="offer-product-bn" maxLength={160} value={productDraft.title.bn} onChange={(event) => setProductDraft((current) => current ? { ...current, title: { ...current.title, bn: event.target.value } } : current)} /></div>
         <div className="field wide"><label htmlFor="offer-product-link">Product / order page link</label><input id="offer-product-link" required maxLength={500} value={productDraft.link} onChange={(event) => setProductDraft((current) => current ? { ...current, link: event.target.value } : current)} placeholder="https://your-site.com/products/item or /products/item" /><small className="subtle">Enter the exact product or order page. Clicking the offer product opens this link.</small></div>

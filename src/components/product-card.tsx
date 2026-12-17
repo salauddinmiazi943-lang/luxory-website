@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Heart } from "lucide-react";
 import { useStore, type WishlistItem } from "@/components/store-context";
 import { formatBdt, resolveProductPricing } from "@/lib/pricing";
+import { localizedValue, normalizeStoreCopy } from "@/lib/localization";
 
 export type ProductView = {
   _id?: string; id?: string; slug: string; title: { en: string; bn?: string }; name?: string;
@@ -23,7 +24,9 @@ const icons = ["◉", "◌", "⌚", "◈", "◉", "✦"];
 export function ProductCard({ product, index = 0 }: { product: ProductView; index?: number }) {
   const { locale, t, toggleWishlist, isWishlisted } = useStore();
   const id = product._id ?? product.id ?? product.slug;
-  const title = product.title ? product.title[locale] || product.title.en : product.name ?? "Product";
+  const title = product.title ? localizedValue(product.title, locale) || product.name || "Product" : product.name ?? "Product";
+  const categoryName = localizedValue(product.category?.name, locale);
+  const showCategory = categoryName.trim().toLocaleLowerCase() !== title.trim().toLocaleLowerCase();
   const images = useMemo(
     () => (product.images ?? []).filter((url) => url.startsWith("https://res.cloudinary.com/")),
     [product.images],
@@ -72,9 +75,9 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
         </AnimatePresence>
       </div> : image ? <Image src={image} alt="" fill unoptimized sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" /> : <span className="product-placeholder">{icons[index % icons.length]}</span>}
       {pricing.discountPercent > 0 ? <span className="sale-tag">{pricing.discountPercent}% OFF</span> : null}
-      {stock <= 0 ? <span className="sale-tag" style={{ left: "auto", right: 10, background: "var(--primary-dark)", color: "var(--primary-text)" }}>Out of stock</span> : null}
+      {stock <= 0 ? <span className="sale-tag" style={{ left: "auto", right: 10, background: "var(--primary-dark)", color: "var(--primary-text)" }}>{t("outOfStock")}</span> : null}
     </Link>
-    <div className="product-meta"><span className="product-category">{product.category?.name?.[locale] || product.category?.name?.en || t("shop")}</span><div className="product-card-actions"><button type="button" className={`product-card-wishlist${wishlisted ? " is-active" : ""}`} aria-label={`${wishlisted ? "Remove from" : "Add to"} wishlist: ${title}`} aria-pressed={wishlisted} onClick={() => toggleWishlist(wishlistItem)}><Heart size={16} fill={wishlisted ? "currentColor" : "none"} /></button></div></div>
+    <div className="product-meta">{showCategory && <span className="product-category">{categoryName || t("shop")}</span>}<div className="product-card-actions"><button type="button" className={`product-card-wishlist${wishlisted ? " is-active" : ""}`} aria-label={`${wishlisted ? "Remove from" : "Add to"} wishlist: ${title}`} aria-pressed={wishlisted} onClick={() => toggleWishlist(wishlistItem)}><Heart size={16} fill={wishlisted ? "currentColor" : "none"} /></button></div></div>
     <Link href={href} className="product-title">{title}</Link>
     {typeof product.rating === "number" && product.rating > 0 ? <div className="subtle" style={{ fontSize: 12, marginTop: 2 }}>★ {product.rating.toFixed(1)}{product.reviewCount ? ` (${product.reviewCount})` : ""}</div> : null}
     <div className="price-row" style={{ flexWrap: "wrap" }}>
@@ -85,8 +88,8 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
       Save {formatBdt(pricing.original - pricing.current)} · {pricing.discountPercent}% off
     </div>}
     {variants.length > 0 ? <div className="product-card-variants" aria-label={t("productOption")}>
-      {variants.map((variant) => <button type="button" key={variant._id ?? variant.label} className={`product-card-variant${selectedVariantId === variant._id ? " selected" : ""}`} aria-pressed={selectedVariantId === variant._id} disabled={variant.stock <= 0} onClick={() => setSelectedVariantId(variant._id ?? "")}>{variant.colorHex && <span className="colour-swatch" aria-hidden="true" style={{ background: variant.colorHex }} />}{variant.label}</button>)}
+      {variants.map((variant) => <button type="button" key={variant._id ?? variant.label} className={`product-card-variant${selectedVariantId === variant._id ? " selected" : ""}`} aria-pressed={selectedVariantId === variant._id} disabled={variant.stock <= 0} onClick={() => setSelectedVariantId(variant._id ?? "")}>{variant.colorHex && <span className="colour-swatch" aria-hidden="true" style={{ background: variant.colorHex }} />}{normalizeStoreCopy(variant.label)}</button>)}
     </div> : null}
-    <div className="subtle" style={{ fontSize: 11, marginTop: 2 }}>{stock > 0 ? "In stock" : t("outOfStock")}</div>
+    <div className="subtle" style={{ fontSize: 11, marginTop: 2 }}>{stock > 0 ? t("inStock") : t("outOfStock")}</div>
   </motion.article>;
 }

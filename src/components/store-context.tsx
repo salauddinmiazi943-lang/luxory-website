@@ -6,7 +6,7 @@ import bn from "@/messages/bn.json";
 import { normalizeQuantity } from "@/lib/product-units";
 
 export type Locale = "en" | "bn";
-export type CartLine = { id: string; slug: string; name: string; image: string; originalPrice?: number; price: number; quantity: number; unit?: string; variantId?: string; variantLabel?: string; variantImage?: string };
+export type CartLine = { id: string; slug: string; name: string; title?: { en: string; bn?: string }; image: string; originalPrice?: number; price: number; quantity: number; unit?: string; variantId?: string; variantLabel?: string; variantImage?: string };
 export const cartLineKey = (line: Pick<CartLine, "id" | "variantId">) => `${line.id}:${line.variantId ?? ""}`;
 export type WishlistItem = {
   _id?: string;
@@ -160,11 +160,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       : [...current, item]);
   }, []);
   const isWishlisted = useCallback((id: string) => wishlist.some((item) => wishlistItemKey(item) === id), [wishlist]);
+  const t = useCallback((key: keyof typeof en) => {
+    if (locale === "bn" && key === "freeShippingAllOrders") return "সারা বাংলাদেশে সব অর্ডারে বিনামূল্যে ডেলিভারি";
+    if (locale === "bn" && key === "freeShippingAboveThreshold") return "{amount} টাকা বা তার বেশি অর্ডারে বিনামূল্যে ডেলিভারি";
+    if (locale === "bn" && key === "inStock") return "মজুত আছে";
+    if (locale === "bn" && key === "newAccount") return "Luxora Global Trade-এ নতুন?";
+    if (locale === "bn" && key === "eyebrowInbox") return "লাক্সোরা গ্লোবাল ট্রেড";
+    if (locale === "bn" && key === "footerAbout") return "লাকসাম থেকে ভারত-সোর্সড কাতান, সিল্ক ও সুতির শাড়ি—সারা বাংলাদেশে বিনামূল্যে ডেলিভারি।";
+    if (locale === "bn" && key === "footerLocation") return "লাকসাম, কুমিল্লা, বাংলাদেশ";
+    if (key === "deliveryQuestion") return locale === "bn" ? "ডেলিভারি কি বিনামূল্যে?" : "Is delivery free?";
+    if (key === "deliveryAnswer") return locale === "bn"
+      ? "হ্যাঁ। সারা বাংলাদেশে বিনামূল্যে ডেলিভারি। বেশিরভাগ অর্ডার ২–৫ কর্মদিবসে পৌঁছে যায়।"
+      : "Yes. Delivery is free nationwide across Bangladesh. Most orders arrive within 2–5 business days.";
+    if (key === "codAnswer") return locale === "bn"
+      ? "হ্যাঁ। প্রতিটি অর্ডারে ক্যাশ অন ডেলিভারি সুবিধা রয়েছে।"
+      : "Yes. Cash on Delivery is available for every order.";
+    const translated = (locale === "bn" ? bn : en)[key];
+    return typeof translated === "string" ? translated : en[key];
+  }, [locale]);
   const value = useMemo(() => ({
-    locale, setLocale, t: (key: keyof typeof en) => (locale === "bn" ? bn : en)[key],
+    locale, setLocale, t,
     cart, addToCart, updateQuantity, removeFromCart, clearCart,
     wishlist, toggleWishlist, isWishlisted,
-  }), [locale, setLocale, cart, addToCart, updateQuantity, removeFromCart, clearCart, wishlist, toggleWishlist, isWishlisted]);
+  }), [locale, setLocale, t, cart, addToCart, updateQuantity, removeFromCart, clearCart, wishlist, toggleWishlist, isWishlisted]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

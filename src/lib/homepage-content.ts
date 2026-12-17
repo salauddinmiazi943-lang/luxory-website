@@ -29,6 +29,10 @@ export type HomepageContent = {
   campaign: HomepageCampaign | null;
 };
 
+export function normalizeHomepageLink(link: string) {
+  return link.replace(/^\/products(?=\/|[?#]|$)/i, "/products");
+}
+
 export const EMPTY_HOMEPAGE_CONTENT: HomepageContentDraft = {
   promotions: [],
   campaign: {

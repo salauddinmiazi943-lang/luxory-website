@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Search, ShoppingBag, UserRound, Menu, X, ChevronDown } from "lucide-react";
 import { useStore } from "@/components/store-context";
 import { PUBLIC_SITE_CONFIG } from "@/config/site";
+import { localizedValue } from "@/lib/localization";
 
 type ProductSuggestion = { slug: string; title: { en: string; bn?: string } };
 type DeliveryPromotion = {
@@ -17,14 +18,43 @@ type DeliveryPromotion = {
 
 export function SiteHeader() {
   const { t, locale, setLocale, cart } = useStore();
-  const [deliveryPromotion, setDeliveryPromotion] = useState<DeliveryPromotion | null>(null);
+  const [deliveryPromotion, setDeliveryPromotion] = useState<DeliveryPromotion>({ deliveryChargeEnabled: false, freeDeliveryEnabled: false, freeDeliveryThreshold: 0 });
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<ProductSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
+  const [hasOfferProducts, setHasOfferProducts] = useState(false);
   const router = useRouter();
+  const pathname = usePathname();
+  const menuOpen = openMenuPath === pathname;
+  const closeMenu = () => setOpenMenuPath(null);
+
+  useEffect(() => {
+    const handleClearSearch = () => {
+      setQuery("");
+      setSuggestions([]);
+      setSuggestionsError(false);
+      setSuggestionsLoading(false);
+    };
+    window.addEventListener("luxora:clear-search", handleClearSearch);
+    return () => window.removeEventListener("luxora:clear-search", handleClearSearch);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/products?sort=offer&limit=1")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not check current offers");
+        return response.json() as Promise<{ total?: number }>;
+      })
+      .then((result) => {
+        if (active) setHasOfferProducts((result.total ?? 0) > 0);
+      })
+      .catch((reason: unknown) => console.error("Could not check current offers.", reason));
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -51,7 +81,6 @@ export function SiteHeader() {
         }
       } catch (reason) {
         if (active) {
-          setDeliveryPromotion(null);
           console.error("Could not load delivery promotion settings.", reason);
         }
       }
@@ -105,22 +134,33 @@ export function SiteHeader() {
     setSearchOpen(false);
     router.push(`/products${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`);
   };
-  const deliveryPromotionText = deliveryPromotion
-    ? !deliveryPromotion.deliveryChargeEnabled || (deliveryPromotion.freeDeliveryEnabled && deliveryPromotion.freeDeliveryThreshold === 0)
+  const clearHeaderSearch = () => {
+    setQuery("");
+    setSuggestions([]);
+    setSuggestionsError(false);
+    setSuggestionsLoading(false);
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("q")) {
+      params.delete("q");
+      params.delete("page");
+      const suffix = params.toString();
+      router.push(`${pathname}${suffix ? `?${suffix}` : ""}`);
+    }
+  };
+  const deliveryPromotionText = !deliveryPromotion.freeDeliveryEnabled
+    ? null
+    : deliveryPromotion.freeDeliveryThreshold === 0
       ? t("freeShippingAllOrders")
-      : deliveryPromotion.freeDeliveryEnabled
-        ? t("freeShippingAboveThreshold").replace(
+      : t("freeShippingAboveThreshold").replace(
           "{amount}",
           new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(deliveryPromotion.freeDeliveryThreshold),
-        )
-        : ""
-    : "";
+        );
   return (
     <header className="site-header">
-      <div className="topline"><div className="wrap top-line-inner">{deliveryPromotionText && <span>{deliveryPromotionText}</span>}<div className="top-links"><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl}>{t("contact")}</Link><button onClick={() => setLocale(locale === "en" ? "bn" : "en")}>{locale === "en" ? "বাংলা" : "English"}</button></div></div></div>
+      <div className="topline"><div className="wrap top-line-inner">{deliveryPromotionText ? <span>{deliveryPromotionText}</span> : null}<div className="top-links"><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl} onClick={closeMenu}>{t("contact")}</Link><button onClick={() => setLocale(locale === "en" ? "bn" : "en")}>{locale === "en" ? "বাংলা" : "English"}</button></div></div></div>
       <div className="wrap main-header">
-        <button aria-label="Toggle navigation" className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
-        <Link className="brand" href="/" aria-label="Luxora Global Trade">
+        <button aria-label={locale === "bn" ? "নেভিগেশন মেনু" : "Toggle navigation"} aria-expanded={menuOpen} aria-controls="site-navigation" className="mobile-menu" onClick={() => setOpenMenuPath(menuOpen ? null : pathname)}>{menuOpen ? <X size={21} /> : <Menu size={21} />}</button>
+        <Link className="brand" href="/" aria-label="Luxora Global Trade" onClick={closeMenu}>
           <Image src="/images/logo/luxora-logo.png" alt="Luxora Global Trade" className="brand-logo-img" width={420} height={140} sizes="(max-width: 650px) 160px, (max-width: 900px) 200px, 260px" priority />
         </Link>
         <form
@@ -155,13 +195,14 @@ export function SiteHeader() {
             aria-expanded={searchOpen && Boolean(query.trim())}
             aria-controls="product-search-suggestions"
           />
+          {query && <button type="button" aria-label={locale === "bn" ? "অনুসন্ধান মুছুন" : "Clear search"} onClick={clearHeaderSearch}>&times;</button>}
           <button type="submit" aria-label="Search"><Search size={20} /></button>
           {searchOpen && query.trim() && <div className="search-suggestions" id="product-search-suggestions">
             {suggestionsLoading ? <p role="status">{t("searchingProducts")}</p>
               : suggestionsError ? <p role="alert">{t("searchSuggestionsError")}</p>
                 : suggestions.length > 0 ? suggestions.map((product) => (
                   <Link key={product.slug} href={`/products/${encodeURIComponent(product.slug)}`} onClick={() => setSearchOpen(false)}>
-                    {product.title[locale] || product.title.en}
+                    {localizedValue(product.title, locale)}
                   </Link>
                 ))
                   : <p role="status">{t("noMatchingProducts")}</p>}
@@ -169,9 +210,9 @@ export function SiteHeader() {
         </form>
         <div className="header-actions"><Link href="/account" className="header-action"><UserRound size={20} /><span>{t("account")}</span></Link><Link href="/cart" className="header-action cart-action"><span className="cart-icon"><ShoppingBag size={21} /><b>{cart.reduce((sum, item) => sum + item.quantity, 0)}</b></span><span>{t("cart")}</span></Link></div>
       </div>
-      <nav className={`nav-bar ${menuOpen ? "nav-open" : ""}`}><div className="wrap nav-inner">
-        <Link className="nav-category" href="/products"><Menu size={16} />{t("allCategories")}<ChevronDown size={14} /></Link>
-        <Link href="/products">{t("products")}</Link><Link href="/blog">{t("blog")}</Link>        <Link href="/products?sort=bestSeller">{t("bestSeller")}</Link><Link href="/products?sort=new">{t("newArrival")}</Link><Link href="/products?sort=offer">{t("todayOffer")}</Link><Link href="/vendor-application">{t("applyVendor")}</Link><Link href="/reseller">{t("reseller")}</Link><Link href="/wholesaler">{t("wholesaler")}</Link><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl}>{t("contact")}</Link>
+      <nav id="site-navigation" className={`nav-bar ${menuOpen ? "nav-open" : ""}`}><div className="wrap nav-inner">
+        <Link className="nav-category" href="/products#categories" onClick={closeMenu}><Menu size={16} />{t("allCategories")}<ChevronDown size={14} /></Link>
+        <Link href="/products" onClick={closeMenu}>{t("products")}</Link><Link href="/products?sort=bestSeller" onClick={closeMenu}>{t("bestSeller")}</Link><Link href="/products?sort=new" onClick={closeMenu}>{t("newArrival")}</Link>{hasOfferProducts && <Link href="/products?sort=offer" onClick={closeMenu}>{t("todayOffer")}</Link>}<Link href="/about" onClick={closeMenu}>{locale === "bn" ? "আমাদের সম্পর্কে" : "About"}</Link><Link href={PUBLIC_SITE_CONFIG.customerSupportUrl} onClick={closeMenu}>{t("contact")}</Link>
       </div></nav>
     </header>
   );

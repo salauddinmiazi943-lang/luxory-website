@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useStore, type CartLine } from "@/components/store-context";
 import { unitLabel } from "@/lib/product-units";
@@ -18,8 +18,6 @@ type CoinConfigResponse = {
   canRedeem?: boolean;
 };
 type PaymentMethodItem = { method: "COD" | "BKASH" | "NAGAD" | "ROCKET" | "BANK"; label: string; enabled: boolean; accountNumber: string; accountName: string; instructions: string };
-type DeliveryConfig = { deliveryChargeEnabled: boolean; insideDhakaCharge: number; outsideDhakaCharge: number; freeDeliveryEnabled: boolean; freeDeliveryThreshold: number };
-
 export function CheckoutPage() {
   const { cart, clearCart, locale, t } = useStore();
   const [error, setError] = useState("");
@@ -29,7 +27,6 @@ export function CheckoutPage() {
   const [savedAddressId, setSavedAddressId] = useState("");
   const [customerSignedIn, setCustomerSignedIn] = useState(false);
   const [loadedDirectCheckout, setLoadedDirectCheckout] = useState<{ key: string; item?: CartLine; error?: string } | null>(null);
-  const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfig>({ deliveryChargeEnabled: true, insideDhakaCharge: 60, outsideDhakaCharge: 120, freeDeliveryEnabled: false, freeDeliveryThreshold: 5000 });
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [paymentConfigLoading, setPaymentConfigLoading] = useState(true);
   const [paymentConfigError, setPaymentConfigError] = useState("");
@@ -68,12 +65,11 @@ export function CheckoutPage() {
       if (cr) setCoinConfig({ balanceCoins: Number(d?.wallet?.balanceCoins ?? 0), minimumRedeemCoins: Number(cr.minimumRedeemCoins ?? 0), coinsPer1Taka: Number(cr.coinsPer1Taka ?? 0), maxRedeemPercentPerOrder: Number(cr.maxRedeemPercentPerOrder ?? 0), canRedeem: Boolean(d?.canRedeem) });
     }).catch(() => {});
     fetch("/api/checkout/config").then(async (response) => {
-      const data = await response.json() as { delivery?: DeliveryConfig; paymentMethods?: PaymentMethodItem[]; error?: string };
+      const data = await response.json() as { paymentMethods?: PaymentMethodItem[]; error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load checkout settings.");
       return data;
     }).then((d) => {
       if (!active) return;
-      if (d.delivery) setDeliveryConfig(d.delivery);
       if (Array.isArray(d.paymentMethods)) setPaymentMethods(d.paymentMethods);
     }).catch((reason: unknown) => {
       if (active) setPaymentConfigError(reason instanceof Error ? reason.message : "Could not load payment options.");
@@ -118,7 +114,7 @@ export function CheckoutPage() {
         if (!buyNowVariantId && product.variants?.length) throw new Error(t("selectProductOption"));
         const quantity = Number(buyNowQuantity);
         if (!Number.isFinite(quantity) || quantity <= 0 || quantity > (variant?.stock ?? product.stock ?? 0)) throw new Error(t("selectedQuantityUnavailable"));
-        const item: CartLine = { id: product._id, slug: product.slug, name: product.title[locale] || product.title.en, image: variant?.images?.[0] ?? product.images?.[0] ?? "", price: variant?.price ?? product.discountPrice ?? product.price, quantity, unit: product.unit ?? "piece", ...(variant?._id ? { variantId: variant._id, variantLabel: variant.label, variantImage: variant.images?.[0] } : {}) };
+        const item: CartLine = { id: product._id, slug: product.slug, name: product.title[locale] || product.title.en, title: product.title, image: variant?.images?.[0] ?? product.images?.[0] ?? "", price: variant?.price ?? product.discountPrice ?? product.price, quantity, unit: product.unit ?? "piece", ...(variant?._id ? { variantId: variant._id, variantLabel: variant.label, variantImage: variant.images?.[0] } : {}) };
         if (active) setLoadedDirectCheckout({ key: buyNowKey, item });
       } catch (reason) {
         if (active) setLoadedDirectCheckout({ key: buyNowKey, error: reason instanceof Error ? reason.message : t("couldNotLoadProduct") });
@@ -130,11 +126,7 @@ export function CheckoutPage() {
   const directCheckoutLoading = Boolean(buyNowProductId && !directCheckout);
   const checkoutItems = directCheckout?.item ? [directCheckout.item] : buyNowProductId ? [] : cart;
   const subtotal = checkoutItems.reduce((sum, line) => sum + line.price * line.quantity, 0);
-  const deliveryCharge = useMemo(() => {
-    if (!deliveryConfig.deliveryChargeEnabled) return 0;
-    if (deliveryConfig.freeDeliveryEnabled && subtotal >= deliveryConfig.freeDeliveryThreshold) return 0;
-    return deliveryArea === "inside_dhaka" ? deliveryConfig.insideDhakaCharge : deliveryConfig.outsideDhakaCharge;
-  }, [deliveryArea, deliveryConfig, subtotal]);
+  const deliveryCharge = 0;
 
   const maxRedeemByPercent = coinConfig?.canRedeem ? Math.floor(((subtotal + deliveryCharge) * (coinConfig.maxRedeemPercentPerOrder / 100)) * coinConfig.coinsPer1Taka) : 0;
   const effectiveRedeemCoins = coinConfig?.canRedeem ? Math.min(Math.max(0, Math.floor(redeemCoins)), coinConfig.balanceCoins, maxRedeemByPercent) : 0;
@@ -251,7 +243,7 @@ export function CheckoutPage() {
         {customerSignedIn && savedAddresses.length > 0 && <div className="field"><label htmlFor="savedAddress">{t("savedAddresses")}</label><select id="savedAddress" value={savedAddressId} onChange={(e) => { const a = savedAddresses.find((x) => x._id === e.target.value); setSavedAddressId(e.target.value); setDeliveryLocation(null); if (a) setAddressFields((c) => ({ ...c, name: a.name, phone: a.phone, address: a.address })); }}><option value="">{t("newDeliveryAddress")}</option>{savedAddresses.map((a, i) => <option key={a._id ?? i} value={a._id ?? ""}>{a.label || a.name}</option>)}</select></div>}
         <div className="field"><label htmlFor="name">পুরো নাম (Full Name) *</label><input id="name" name="name" autoComplete="name" value={addressFields.name} onChange={(e) => setAddressFields((c) => ({ ...c, name: e.target.value }))} required minLength={2} maxLength={120} /></div>
         <div className="field"><label htmlFor="phone">ফোন নম্বর (Phone Number) *</label><input id="phone" name="phone" type="tel" autoComplete="tel" value={addressFields.phone} onChange={(e) => setAddressFields((c) => ({ ...c, phone: e.target.value }))} required minLength={6} maxLength={30} /></div>
-        <div className="field"><label htmlFor="deliveryArea">ডেলিভারি এলাকা (Delivery Area) *</label><select id="deliveryArea" value={deliveryArea} onChange={(e) => setDeliveryArea(e.target.value as "inside_dhaka" | "outside_dhaka")} required><option value="inside_dhaka">ঢাকার ভেতরে (Inside Dhaka)</option><option value="outside_dhaka">ঢাকার বাইরে (Outside Dhaka)</option></select><small className="subtle">{deliveryConfig.deliveryChargeEnabled ? `এলাকা অনুযায়ী ডেলিভারি চার্জ হবে।${deliveryConfig.freeDeliveryEnabled ? ` ${formatBdt(deliveryConfig.freeDeliveryThreshold)} বা তার বেশি অর্ডারে অতিরিক্ত ফ্রি ডেলিভারি প্রযোজ্য।` : ""}` : "সব অর্ডারে ফ্রি ডেলিভারি চালু আছে।"}</small></div>
+        <div className="field"><label htmlFor="deliveryArea">ডেলিভারি এলাকা (Delivery Area) *</label><select id="deliveryArea" value={deliveryArea} onChange={(e) => setDeliveryArea(e.target.value as "inside_dhaka" | "outside_dhaka")} required><option value="inside_dhaka">ঢাকার ভেতরে (Inside Dhaka)</option><option value="outside_dhaka">ঢাকার বাইরে (Outside Dhaka)</option></select><small className="subtle">{locale === "bn" ? "সারা বাংলাদেশে বিনামূল্যে ডেলিভারি। ক্যাশ অন ডেলিভারি সুবিধা রয়েছে।" : "Free delivery anywhere in Bangladesh. Cash on Delivery is available."}</small></div>
         <div className="field"><label htmlFor="address">সম্পূর্ণ ঠিকানা (Full Address) *</label><textarea id="address" name="address" autoComplete="street-address" value={addressFields.address} onChange={(e) => { setAddressFields((c) => ({ ...c, address: e.target.value })); setDeliveryLocation(null); }} required minLength={5} maxLength={500} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, থানা/জেলা (House/Holding, Road, Area, Thana/District)" /></div>
         <div className="field">
           <span>ডেলিভারির লোকেশন (Delivery Location — Optional)</span>

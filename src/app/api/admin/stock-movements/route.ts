@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     const items = await StockMovement.find(filter)
       .sort({ createdAt: -1, _id: -1 })
       .limit(limit)
-      .populate("productId", "title slug unit")
+      .populate("productId", "title slug unit deletedAt")
       .populate("actorId", "name email role")
       .lean();
 

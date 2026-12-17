@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export default async function WholesaleCenterPage() {
   const access = await requireUser(["wholesaler", "admin", "super_admin"]);
   if ("error" in access) {
-    return <div className="page-shell"><h1 className="page-title">Wholesale Center (হোলসেল সেন্টার)</h1><p className="form-error">হোলসেলার লগইন/অনুমোদন প্রয়োজন।</p><div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}><Link className="button-primary" href="/account">Sign in</Link><Link className="button-secondary" href="/business-application">Apply as Wholesaler</Link></div></div>;
+    return <div className="page-shell"><h1 className="page-title">Wholesale Center (হোলসেল সেন্টার)</h1><p className="form-error">হোলসেলার লগইন/অনুমোদন প্রয়োজন।</p><div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}><Link className="button-primary" href="/account">Sign in</Link></div></div>;
   }
   return <div className="page-shell">
     <p className="breadcrumb"><Link href="/">Home</Link> / Wholesale Center</p>

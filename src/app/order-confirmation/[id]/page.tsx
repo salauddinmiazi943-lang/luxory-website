@@ -7,6 +7,7 @@ import { GuestDeliveryReport } from "@/components/guest-delivery-report";
 import { CustomerOrderTracking } from "@/components/customer-order-tracking";
 import { unitLabel } from "@/lib/product-units";
 import { useStore } from "@/components/store-context";
+import { normalizeStoreCopy } from "@/lib/localization";
 
 type OrderItem = { title: string; variantLabel?: string; unit?: string; quantity: number; originalPrice?: number; unitPrice: number; discountPercent?: number; lineTotal?: number; status?: string };
 type Order = { _id: string; subtotal?: number; deliveryCharge?: number; total: number; status?: string; paymentMethod?: string; createdAt?: string; items: OrderItem[]; delivery?: { progress?: string; deliveredAt?: string } };
@@ -35,7 +36,14 @@ export default function OrderConfirmationPage() {
         const result = await response.json() as { item?: Order; error?: string };
         if (!response.ok || !result.item) throw new Error(result.error || "Could not load order details");
         if (active) {
-          setOrder(result.item);
+          setOrder({
+            ...result.item,
+            items: result.item.items.map((item) => ({
+              ...item,
+              title: normalizeStoreCopy(item.title),
+              variantLabel: item.variantLabel ? normalizeStoreCopy(item.variantLabel) : undefined,
+            })),
+          });
           setError("");
         }
       } catch (reason) {

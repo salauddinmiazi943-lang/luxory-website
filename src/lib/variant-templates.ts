@@ -16,7 +16,7 @@ export type VariantTemplate = {
 };
 
 export const VARIANT_TEMPLATES: Record<VariantTemplateKey, VariantTemplate> = {
-  saree_free_size: { key: "saree_free_size", label: "Option / Length", presets: ["Free Size (12 Hat)", "With Blouse Piece", "Without Blouse Piece"] },
+  saree_free_size: { key: "saree_free_size", label: "Option / Length", presets: ["Free Size (12 Haath)", "With Blouse Piece", "Without Blouse Piece"] },
   clothing_numeric_and_alpha: { key: "clothing_numeric_and_alpha", label: "Size", presets: ["38", "40", "42", "44", "46", "S", "M", "L", "XL", "XXL"] },
   unstitched_or_size: { key: "unstitched_or_size", label: "Stitching / Size", presets: ["Unstitched", "36", "38", "40", "42", "44"] },
   footwear_size: { key: "footwear_size", label: "Shoe Size", presets: ["36", "37", "38", "39", "40", "41", "42", "43", "44"] },

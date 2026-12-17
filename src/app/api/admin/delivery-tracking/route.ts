@@ -2,6 +2,7 @@ import { connectDb } from "@/lib/db";
 import { Order, User } from "@/lib/models";
 import { requireAdminPermission } from "@/lib/auth";
 import { apiError } from "@/lib/http";
+import { geocodeDeliveryAddress } from "@/lib/delivery-geocoding";
 
 export async function GET() {
   const access = await requireAdminPermission("customer_orders.manage");
@@ -22,18 +23,31 @@ export async function GET() {
         "delivery.assignment.assignedTo": { $exists: true },
         deletedAt: { $exists: false },
       })
-        .select("_id status customerInfo.name customerInfo.address customerInfo.location delivery.assignment delivery.progress")
+        .select("_id status customerInfo.name customerInfo.address customerInfo.area customerInfo.union customerInfo.upazila customerInfo.district customerInfo.division customerInfo.location delivery.assignment delivery.progress")
         .sort({ createdAt: -1 })
         .lean(),
     ]);
-    const items = orders.map((order) => ({
-      id: String(order._id),
-      status: order.status,
-      name: order.customerInfo.name,
-      address: order.customerInfo.address,
-      location: order.customerInfo.location,
-      assignedTo: order.delivery.assignment?.assignedTo,
-      progress: order.delivery.progress ?? "assigned",
+    const items = await Promise.all(orders.map(async (order) => {
+      let location = order.customerInfo.location;
+      if (!location) {
+        location = await geocodeDeliveryAddress({
+          address: order.customerInfo.address ?? "",
+          area: order.customerInfo.area,
+          union: order.customerInfo.union,
+          upazila: order.customerInfo.upazila,
+          district: order.customerInfo.district,
+          division: order.customerInfo.division,
+        }) ?? undefined;
+      }
+      return {
+        id: String(order._id),
+        status: order.status,
+        name: order.customerInfo.name,
+        address: order.customerInfo.address,
+        location,
+        assignedTo: order.delivery.assignment?.assignedTo,
+        progress: order.delivery.progress ?? "assigned",
+      };
     }));
     return Response.json({
       staff: staff.map((member) => ({
@@ -43,6 +57,7 @@ export async function GET() {
         location: member.liveLocation,
       })),
       orders: items,
+      ordersWithLocation: items.filter((order) => Boolean(order.location)).length,
       ordersWithoutLocation: items.filter((order) => !order.location).length,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

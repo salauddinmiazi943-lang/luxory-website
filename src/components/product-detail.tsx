@@ -6,14 +6,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Heart, ShoppingBag, ZoomIn, ZoomOut } from "lucide-react";
 import { useStore } from "@/components/store-context";
-import { ProductView } from "@/components/product-card";
+import { ProductCard, ProductView } from "@/components/product-card";
 import { isValidQuantity, quantityStep, unitLabel } from "@/lib/product-units";
 import { formatBdt, resolveProductPricing, resolveVariantPricing } from "@/lib/pricing";
+import { localizedValue, normalizeStoreCopy, sanitizeProductDescription } from "@/lib/localization";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 
 type Detail = ProductView & {
   description?: { en: string; bn?: string };
   productDetails?: string;
+  sku?: string;
   category?: { name?: { en: string; bn?: string } };
   stock?: number;
   unit?: string;
@@ -40,6 +42,7 @@ export function ProductDetail({ slug }: { slug: string }) {
   const [detailZoomed, setDetailZoomed] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [tradeRole, setTradeRole] = useState<"reseller" | "wholesaler" | null>(null);
+  const [relatedProducts, setRelatedProducts] = useState<ProductView[]>([]);
   useEffect(() => { fetch("/api/auth/me").then((r)=>r.json() as Promise<{user?:{role?:string}|null}>).then((d)=>{ if(d.user?.role==="reseller") setTradeRole("reseller"); else if(d.user?.role==="wholesaler") setTradeRole("wholesaler"); }).catch(()=>{}); }, []);
 
   useEffect(() => {
@@ -51,6 +54,12 @@ export function ProductDetail({ slug }: { slug: string }) {
       setProduct(result.item);
       setSelectedImageIndex(0);
       setSelectedVariantId(result.item.variants?.find((variant) => variant.stock > 0 && variant.availability !== "out_of_stock")?._id ?? "");
+      if (result.item.category?._id) {
+        fetch(`/api/products?category=${encodeURIComponent(result.item.category._id)}&limit=5`)
+          .then((relatedResponse) => relatedResponse.ok ? relatedResponse.json() as Promise<{ items?: ProductView[] }> : Promise.reject(new Error("Could not load related products")))
+          .then((relatedResult) => setRelatedProducts((relatedResult.items ?? []).filter((item) => item.slug !== result.item!.slug).slice(0, 4)))
+          .catch((reason: unknown) => console.error("Could not load related products.", reason));
+      }
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not load product");
     });
@@ -112,12 +121,11 @@ export function ProductDetail({ slug }: { slug: string }) {
   const selectedVariant = product?.variants?.find((variant) => variant._id === selectedVariantId);
   const pricing = useMemo(() => product ? resolveProductPricing(product, selectedVariantId) : null, [product, selectedVariantId]);
   if (error) return <div className="page-shell"><p>{error}</p><Link className="button-primary" href="/products">Back to products</Link></div>;
-  if (!product || !pricing) return <div className="page-shell">Loading product…</div>;
+  if (!product || !pricing) return <div className="page-shell"><div className="product-detail-skeleton" aria-label="Loading product" aria-busy="true"><span /><div><i /><i /><i /><i /></div></div></div>;
 
   const id = product._id ?? product.slug;
-  const name = product.title[locale] || product.title.en;
-  const descriptionEn = product.description?.en?.trim() || "";
-  const descriptionBn = product.description?.bn?.trim() || descriptionEn;
+  const name = localizedValue(product.title, locale) || product.title.en;
+  const description = sanitizeProductDescription(localizedValue(product.description, locale), pricing.discountPercent > 0);
   const images = (product.images ?? []).filter((url) => url.startsWith("https://res.cloudinary.com/"));
   const image = images[selectedImageIndex] ?? images[0] ?? "";
   const unit = product.unit ?? "piece";
@@ -207,7 +215,7 @@ export function ProductDetail({ slug }: { slug: string }) {
         </div>}
       </div>
       <div className="detail-copy">
-        <p className="eyebrow">{product.category?.name?.[locale] || "Store product"}</p>
+        <p className="eyebrow">{localizedValue(product.category?.name, locale) || (locale === "bn" ? "শাড়ি" : "Saree")}</p>
         <h1>{name}</h1>
         <div className="detail-price" style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
           <strong>{formatBdt(pricing.current)}</strong>
@@ -217,10 +225,7 @@ export function ProductDetail({ slug }: { slug: string }) {
         {pricing.discountPercent > 0 ? <p className="subtle" style={{ margin: "4px 0 0", fontSize: 13 }}>
           Save {formatBdt(pricing.original - pricing.current)} ({pricing.discountPercent}%)
         </p> : null}
-        {descriptionEn && <div className="product-description">
-          <p><strong>English:</strong> {descriptionEn}</p>
-          {descriptionBn && <p><strong>বাংলা:</strong> {descriptionBn}</p>}
-        </div>}
+        {description && <div className="product-description"><p>{description}</p></div>}
         {hasVariants && <div className="product-option-field">
           <p className="product-option-label">{hasColorVariants ? t("productColorVariant") : t("productOption")}</p>
           <div className="product-variant-options" role="group" aria-label={hasColorVariants ? t("productColorVariant") : t("productOption")}>
@@ -233,7 +238,7 @@ export function ProductDetail({ slug }: { slug: string }) {
                 if (index >= 0) setSelectedImageIndex(index);
               }
             }}>
-              <strong>{variant.colorHex && <span className="colour-swatch" style={{ background: variant.colorHex, marginRight: 7 }} />}{variant.label}</strong>
+              <strong>{variant.colorHex && <span className="colour-swatch" style={{ background: variant.colorHex, marginRight: 7 }} />}{normalizeStoreCopy(variant.label)}</strong>
               {(() => {
                 const variantPricing = resolveVariantPricing(variant);
                 return <span>{variantPricing.discountPercent > 0 ? <><del className="subtle" style={{ marginRight: 6 }}>{formatBdt(variantPricing.original)}</del><strong>{formatBdt(variantPricing.current)}</strong></> : formatBdt(variantPricing.current)}</span>;
@@ -243,10 +248,16 @@ export function ProductDetail({ slug }: { slug: string }) {
           </div>
         </div>}
         <p>{stock <= 0 ? t("outOfStock") : `${stock} ${unitLabel(unit, locale)} ${t("inStock")}`}</p>
+        <div className="product-delivery-info">
+          <p><strong>{locale === "bn" ? "ডেলিভারি:" : "Delivery:"}</strong> {locale === "bn" ? "সারা বাংলাদেশে বিনামূল্যে, সাধারণত ২–৫ কর্মদিবসের মধ্যে।" : "Free nationwide, usually within 2–5 business days."}</p>
+          <p><strong>{locale === "bn" ? "ফেরত/বিনিময়:" : "Returns & exchanges:"}</strong> {locale === "bn" ? "ফেরত বা বিনিময়ের আগে WhatsApp-এ যোগাযোগ করুন; প্রযোজ্য শর্ত আমাদের সহায়তা দল নিশ্চিত করবে।" : "Contact us on WhatsApp before arranging a return or exchange; our team will confirm the applicable terms."}</p>
+          <p><strong>SKU:</strong> {selectedVariant?.sku || product.sku || (locale === "bn" ? "প্রযোজ্য নয়" : "Not assigned")}</p>
+          <p><strong>{locale === "bn" ? "পেমেন্ট:" : "Payment:"}</strong> {locale === "bn" ? "ক্যাশ অন ডেলিভারি উপলভ্য।" : "Cash on Delivery available."}</p>
+        </div>
         {stock > 0 && <div className="field product-quantity-field"><label htmlFor="product-quantity">Quantity ({unitLabel(unit, locale)})</label><input id="product-quantity" type="number" min={step} max={stock} step={step} value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></div>}
         {tradeRole ? <div className="product-detail-actions" style={{ flexWrap: "wrap" }}><p className="form-error" style={{ width: "100%", margin: 0 }}>রিসেলার/হোলসেল ক্রেতা হিসেবে সাধারণ Checkout/কার্ট ব্যবহার করা যাবে না। অর্ডার অনুরোধ (Order Request) পাঠাতে রিসেলার/হোলসেল সেন্টারে যান।</p><Link className="button-primary" href={tradeRole === "reseller" ? "/reseller-center" : "/wholesale-center"}>অর্ডার অনুরোধ (Order Request)</Link><button type="button" className={`button-secondary wishlist-detail-button${wishlisted ? " is-active" : ""}`} aria-pressed={wishlisted} onClick={() => toggleWishlist(product)}><Heart size={16} fill={wishlisted ? "currentColor" : "none"} /> {wishlisted ? "Saved to wishlist" : "Add to wishlist"}</button></div> : <div className="product-detail-actions">
           <button type="button" className="button-primary" disabled={!canAct} onClick={buyNow}><ShoppingBag size={16} /> {t("buyNow")}</button>
-          <button type="button" className="button-secondary" disabled={!canAct} onClick={() => addToCart({ id, slug: product.slug, name, image: selectedVariant?.images?.[0] ?? image ?? "", originalPrice: pricing.discountPercent > 0 ? pricing.original : undefined, price: pricing.current, quantity, unit, ...(selectedVariant?._id ? { variantId: selectedVariant._id, variantLabel: selectedVariant.label, variantImage: selectedVariant.images?.[0] } : {}) })}>{t("addToCart")}</button>
+          <button type="button" className="button-secondary" disabled={!canAct} onClick={() => addToCart({ id, slug: product.slug, name, title: product.title, image: selectedVariant?.images?.[0] ?? image ?? "", originalPrice: pricing.discountPercent > 0 ? pricing.original : undefined, price: pricing.current, quantity, unit, ...(selectedVariant?._id ? { variantId: selectedVariant._id, variantLabel: normalizeStoreCopy(selectedVariant.label), variantImage: selectedVariant.images?.[0] } : {}) })}>{t("addToCart")}</button>
           <button type="button" className={`button-secondary wishlist-detail-button${wishlisted ? " is-active" : ""}`} aria-pressed={wishlisted} onClick={() => toggleWishlist(product)}><Heart size={16} fill={wishlisted ? "currentColor" : "none"} /> {wishlisted ? "Saved to wishlist" : "Add to wishlist"}</button>
         </div>}
         <p className="subtle">{t("secureCheckout")}</p>
@@ -256,6 +267,7 @@ export function ProductDetail({ slug }: { slug: string }) {
       <h2 id="product-specifications-title">{t("productSpecifications")}</h2>
       <p>{product.productDetails}</p>
     </section>}
+    {relatedProducts.length > 0 && <section className="section related-products" aria-labelledby="related-products-title"><h2 id="related-products-title">{locale === "bn" ? "সম্পর্কিত শাড়ি" : "Related sarees"}</h2><div className="product-grid">{relatedProducts.map((related, index) => <ProductCard key={related._id ?? related.slug} product={related} index={index} />)}</div></section>}
     <section className="product-comments" aria-labelledby="product-comments-title">
       <h2 id="product-comments-title">{t("productComments")}</h2>
       <form className="product-comment-form" onSubmit={submitComment}>
@@ -278,6 +290,9 @@ export function ProductDetail({ slug }: { slug: string }) {
           {comment.rating !== undefined && <div className="product-review-stars" aria-label={`${comment.rating} out of 5 stars`}>{"★".repeat(comment.rating)}{"☆".repeat(5 - comment.rating)}</div>}
           <p>{comment.message}</p>
           {comment.images?.length ? <div className="product-comment-images">{comment.images.map((url, index) => <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer"><Image src={url} alt={`${t("reviewImages")} ${index + 1}`} width={160} height={160} unoptimized /></a>)}</div> : null}
+          {!loadingComments && <p className="product-rating-summary" aria-label={locale === "bn" ? "গ্রাহক পর্যালোচনা" : "Customer reviews"}>{comments.filter((comment) => typeof comment.rating === "number").length > 0
+            ? `★ ${(comments.reduce((sum, comment) => sum + (comment.rating ?? 0), 0) / comments.filter((comment) => typeof comment.rating === "number").length).toFixed(1)} (${comments.filter((comment) => typeof comment.rating === "number").length} ${locale === "bn" ? "টি পর্যালোচনা" : "reviews"})`
+            : locale === "bn" ? "এখনো কোনো পর্যালোচনা নেই" : "No reviews yet"}</p>}
           {comment.adminReply && <div className="product-comment-reply"><strong>{t("teamReplied")}</strong><p>{comment.adminReply}</p>{comment.repliedAt && <time dateTime={comment.repliedAt}>{new Date(comment.repliedAt).toLocaleDateString(locale === "bn" ? "bn-BD" : "en-BD")}</time>}</div>}
         </article>)}
       </div>}

@@ -11,6 +11,7 @@ const localized = z.object({
 const offerLink = safeLink();
 const productSchema = z.object({
   _id: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  productId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   title: localized,
   media: z.array(cloudinaryUrl()).min(1).max(12),
   link: offerLink,
@@ -64,7 +65,7 @@ export async function GET(request: Request) {
       products: category.products
         .filter((product) => showAll || product.active)
         .sort((a, b) => a.order - b.order),
-    }));
+    })).filter((category) => showAll || category.products.length > 0);
     return Response.json({ items });
   } catch (error) {
     return apiError(error);

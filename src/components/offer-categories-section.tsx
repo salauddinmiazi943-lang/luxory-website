@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useStore } from "@/components/store-context";
 import { isVideoMediaUrl } from "@/lib/media";
+import { localizedValue } from "@/lib/localization";
 
 type OfferProduct = {
   _id?: string;
@@ -29,7 +30,7 @@ type OfferCategory = {
 const campaignTypes: CampaignType[] = ["weekly", "monthly", "yearly", "occasion", "custom"];
 
 function localizedText(value: { en?: string; bn?: string } | undefined, locale: "en" | "bn") {
-  return (locale === "bn" ? value?.bn : value?.en) || value?.en || value?.bn || "";
+  return localizedValue(value, locale);
 }
 
 function campaignLabel(type: CampaignFilter, locale: "en" | "bn") {
@@ -81,10 +82,11 @@ export function OfferCategoriesSection() {
   }, []);
 
   if (error) return <p className="wrap catalog-notice" role="status">{locale === "bn" ? "অফার লোড করা যায়নি।" : "Offers could not be loaded."}</p>;
-  if (!categories.length) return null;
+  if (!categories.some((category) => category.products.some((product) => product.active !== false))) return null;
 
   const visibleCategories = categories.filter((category) =>
-    selectedType === "all" || (category.campaignType ?? "custom") === selectedType,
+    category.products.some((product) => product.active !== false)
+    && (selectedType === "all" || (category.campaignType ?? "custom") === selectedType),
   );
   const selected = visibleCategories.find((category) => category._id === selectedId) ?? visibleCategories[0];
   const products = [...(selected?.products ?? [])].sort((a, b) => a.order - b.order);
@@ -131,9 +133,7 @@ export function OfferCategoriesSection() {
         {(startDate || endDate) && <p className="offer-campaign-dates">
           {startDate && endDate ? `${startDate} – ${endDate}` : startDate || endDate}
         </p>}
-        {products.length > 0
-          ? <div className="offer-product-grid">{products.map((product) => <OfferProductCard key={product._id ?? product.link} product={product} locale={locale} />)}</div>
-          : <p className="subtle">{locale === "bn" ? "এই মেনুতে এখনো কোনো পণ্য যোগ করা হয়নি।" : "No products have been added to this menu yet."}</p>}
+        {products.length > 0 && <div className="offer-product-grid">{products.map((product) => <OfferProductCard key={product._id ?? product.link} product={product} locale={locale} />)}</div>}
       </div>}
     </> : <p className="subtle">{locale === "bn" ? "এই ধরনের কোনো অফার বর্তমানে নেই।" : "There are no current offers of this type."}</p>}
   </section>;

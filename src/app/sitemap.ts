@@ -19,7 +19,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .select("slug updatedAt")
       .lean(),
   ]);
-  const staticPaths = ["/", "/products", "/blog", "/contact"];
+  const staticPaths = ["/", "/products", "/about", "/contact", "/services", "/privacy-policy", "/terms", "/shipping-returns"];
 
   return [
     ...staticPaths.map((path) => ({

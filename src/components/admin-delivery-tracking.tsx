@@ -7,6 +7,7 @@ type Location = { latitude: number; longitude: number; updatedAt: string };
 type TrackingSnapshot = {
   staff: { id: string; name: string; employeeId: string; location: Location }[];
   orders: { id: string; status: string; name: string; address: string; location?: { latitude: number; longitude: number }; assignedTo?: string; progress: string }[];
+  ordersWithLocation: number;
   ordersWithoutLocation: number;
 };
 
@@ -71,7 +72,7 @@ export function AdminDeliveryTracking() {
       <div>
         <h2>Live delivery map</h2>
         <p className="subtle">
-          {snapshot ? `${snapshot.staff.length} staff live · ${snapshot.orders.length} active orders` : "Loading locations…"}
+          {snapshot ? `${snapshot.staff.length} staff live · ${snapshot.orders.length} active orders · ${snapshot.ordersWithLocation ?? snapshot.orders.filter((order) => order.location).length} on map` : "Loading locations…"}
           {updatedAt && ` · Refreshed ${new Date(updatedAt).toLocaleTimeString()}`}
         </p>
         {snapshot?.ordersWithoutLocation ? <p className="delivery-tracking-warning">{snapshot.ordersWithoutLocation} active order(s) have no map coordinates.</p> : null}

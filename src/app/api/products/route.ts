@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { connectDb } from "@/lib/db";
-import { Category, Product, User } from "@/lib/models";
+import { Category, OfferCategory, Product, User } from "@/lib/models";
 import type { SortOrder } from "mongoose";
 import { getSession, hasAdminPermission, requireUser } from "@/lib/auth";
 import { apiError, cloudinaryUrl, readJson, slugify, translated } from "@/lib/http";
@@ -126,11 +126,40 @@ export async function GET(request: Request) {
     const category = url.searchParams.get("category");
     if (category) {
       if (!/^[a-f\d]{24}$/i.test(category)) return Response.json({ error: "Invalid category" }, { status: 400 });
-      filter.category = category;
+      const categoryIds = [category];
+      let parents = [category];
+      while (parents.length) {
+        const children = await Category.find({
+          parentCategory: { $in: parents },
+          active: true,
+          archived: { $ne: true },
+        }).select("_id").lean();
+        parents = children.map((child) => String(child._id));
+        categoryIds.push(...parents);
+      }
+      filter.category = { $in: categoryIds };
     }
     if (url.searchParams.get("featured") === "true") filter.featured = true;
+    const sortParam = url.searchParams.get("sort");
     if (url.searchParams.get("bestSeller") === "true") filter.bestSeller = true;
-    const discountedParam = url.searchParams.get("discounted") === "true" || url.searchParams.get("offers") === "true";
+    let linkedOfferProductIds: string[] = [];
+    if (sortParam === "offer") {
+      const now = new Date();
+      const campaigns = await OfferCategory.find({
+        active: true,
+        $and: [
+          { $or: [{ startDate: { $exists: false } }, { startDate: null }, { startDate: { $lte: now } }] },
+          { $or: [{ endDate: { $exists: false } }, { endDate: null }, { endDate: { $gte: now } }] },
+        ],
+      }).select("products").lean();
+      linkedOfferProductIds = campaigns.flatMap((campaign) => campaign.products
+        .filter((offerProduct) => offerProduct.active && offerProduct.productId)
+        .map((offerProduct) => String(offerProduct.productId)));
+      if (linkedOfferProductIds.length) filter._id = { $in: linkedOfferProductIds };
+    }
+    const discountedParam = sortParam === "offer"
+      ? linkedOfferProductIds.length === 0
+      : url.searchParams.get("discounted") === "true" || url.searchParams.get("offers") === "true";
     if (discountedParam) {
       // Valid discounts only: simple sale (discountPrice < price) OR any variant with originalPrice > current price.
       // Legacy-compatible and additive; does not modify data.
@@ -183,7 +212,15 @@ export async function GET(request: Request) {
     }
     const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
     const limit = Math.min(48, Math.max(1, Number(url.searchParams.get("limit")) || 12));
-    const sort: Record<string, SortOrder> = url.searchParams.get("sort") === "price_asc" ? { price: 1 } : url.searchParams.get("sort") === "price_desc" ? { price: -1 } : { createdAt: -1 };
+    const sort: Record<string, SortOrder> = sortParam === "price_asc"
+      ? { price: 1 }
+      : sortParam === "price_desc"
+        ? { price: -1 }
+        : sortParam === "bestSeller"
+          ? { bestSeller: -1, createdAt: -1 }
+          : sortParam === "offer"
+            ? { discountPrice: 1, createdAt: -1 }
+            : { createdAt: -1 };
     const [items, total] = await Promise.all([
       Product.find(filter).populate("category", "name slug").populate("vendor", "name email").sort(sort).skip((page - 1) * limit).limit(limit).lean(),
       Product.countDocuments(filter),

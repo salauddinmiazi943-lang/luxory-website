@@ -666,6 +666,7 @@ const offerSchema = new Schema({
 export const Offer = models.Offer || model("Offer", offerSchema);
 
 const offerProductSchema = new Schema({
+  productId: { type: Schema.Types.ObjectId },
   title: { type: optionalOfferText, required: true },
   media: { type: [String], default: [] },
   link: { type: String, default: "/products" },
@@ -679,7 +680,7 @@ type OfferCategoryRecord = {
   coverImage: string;
   startDate?: Date;
   endDate?: Date;
-  products: { _id?: Types.ObjectId; title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }[];
+  products: { _id?: Types.ObjectId; productId?: Types.ObjectId; title: { en: string; bn: string }; media: string[]; link: string; active: boolean; order: number }[];
   active: boolean;
   order: number;
 };
@@ -719,12 +720,12 @@ export const ProductComment = models.ProductComment || model("ProductComment", p
 export const Order: Model<OrderRecord> = (models.Order as Model<OrderRecord> | undefined) || model<OrderRecord>("Order", orderSchema);
 const deliverySettingsSchema = new Schema({
   auditFrequencyPercent: { type: Number, required: true, min: 0, max: 100, default: 0 },
-  defaultDeliveryCharge: { type: Number, min: 0, max: 100000, default: 60 },
-  deliveryChargeEnabled: { type: Boolean, default: true },
-  insideDhakaCharge: { type: Number, min: 0, max: 100000, default: 60 },
-  outsideDhakaCharge: { type: Number, min: 0, max: 100000, default: 120 },
-  freeDeliveryEnabled: { type: Boolean, default: false },
-  freeDeliveryThreshold: { type: Number, min: 0, max: 10000000, default: 5000 },
+  defaultDeliveryCharge: { type: Number, min: 0, max: 100000, default: 0 },
+  deliveryChargeEnabled: { type: Boolean, default: false },
+  insideDhakaCharge: { type: Number, min: 0, max: 100000, default: 0 },
+  outsideDhakaCharge: { type: Number, min: 0, max: 100000, default: 0 },
+  freeDeliveryEnabled: { type: Boolean, default: true },
+  freeDeliveryThreshold: { type: Number, min: 0, max: 10000000, default: 0 },
   updatedBy: { type: String, required: true, maxlength: 64 },
 }, { timestamps: true });
 export const DeliverySettings = models.DeliverySettings || model("DeliverySettings", deliverySettingsSchema);
