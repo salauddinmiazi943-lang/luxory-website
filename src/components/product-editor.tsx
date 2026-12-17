@@ -25,6 +25,7 @@ type ProductForEdit = {
   price?: number;
   discountPrice?: number;
   stock?: number;
+  availability?: "in_stock" | "out_of_stock" | "preorder";
   unit?: string;
   variants?: { _id?: string; label: string; colorHex?: string; price: number; originalPrice?: number; stock: number; sku?: string; availability?: "in_stock" | "out_of_stock" | "preorder"; images?: string[]; attributeValues?: Record<string, string | number | boolean | string[]> }[];
   images?: string[];
@@ -77,6 +78,7 @@ export function ProductEditor({
   const [price, setPrice] = useState(String(product.price ?? 0));
   const [discountPrice, setDiscountPrice] = useState(product.discountPrice == null ? "" : String(product.discountPrice));
   const [stock, setStock] = useState(String(product.stock ?? 0));
+  const [availability, setAvailability] = useState<"in_stock" | "out_of_stock" | "preorder">(product.availability ?? (Number(product.stock ?? 0) > 0 ? "in_stock" : "out_of_stock"));
   const [variants, setVariants] = useState<ProductOption[]>(() => (product.variants ?? []).map((variant) => ({
     ...(variant._id ? { id: variant._id } : {}),
     label: variant.label,
@@ -200,6 +202,7 @@ export function ProductEditor({
       body.price = Number(price);
       body.discountPrice = discountPrice.trim() ? Number(discountPrice) : null;
       body.stock = Number(stock);
+      body.availability = Number(stock) > 0 ? availability : "out_of_stock";
     }
 
     if (userRole !== "vendor") body.vendor = vendor || null;
@@ -253,7 +256,7 @@ export function ProductEditor({
             <div className="field"><label htmlFor={`edit-option-label-${index}`}>{variant.colorHex ? "Color name" : "Size / option"}</label><input id={`edit-option-label-${index}`} value={variant.label} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} required maxLength={60} /></div>
             {variant.colorHex && <div className="field"><label htmlFor={`edit-option-color-${index}`}>Color</label><input id={`edit-option-color-${index}`} type="color" value={variant.colorHex} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, colorHex: event.target.value.toUpperCase() } : item))} /></div>}
             <div className="field"><label htmlFor={`edit-option-price-${index}`}>Current price per option (৳)</label><input id={`edit-option-price-${index}`} type="number" min="0" step="0.01" value={variant.price} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, price: event.target.value } : item))} required /></div>
-            <div className="field"><label htmlFor={`edit-option-original-price-${index}`}>Regular/old price per option (৳, optional)</label><input id={`edit-option-original-price-${index}`} type="number" min="0" step="0.01" value={variant.originalPrice ?? ""} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, originalPrice: event.target.value } : item))} /></div>
+            <div className="field regular-price-field"><label htmlFor={`edit-option-original-price-${index}`}>Regular/old price per option (৳, optional)</label><input id={`edit-option-original-price-${index}`} type="number" min="0" step="0.01" value={variant.originalPrice ?? ""} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, originalPrice: event.target.value } : item))} /></div>
             <div className="field"><label htmlFor={`edit-option-stock-${index}`}>Stock ({unitLabel(unit)})</label><input id={`edit-option-stock-${index}`} type="number" min="0" step={quantityStep(unit)} value={variant.stock} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, stock: event.target.value } : item))} required /></div>
             <div className="field"><label htmlFor={`edit-option-sku-${index}`}>SKU (optional)</label><input id={`edit-option-sku-${index}`} value={variant.sku ?? ""} maxLength={80} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, sku: event.target.value } : item))} /></div>
             <div className="field"><label htmlFor={`edit-option-availability-${index}`}>Availability</label><select id={`edit-option-availability-${index}`} value={variant.availability ?? "in_stock"} onChange={(event) => setVariants((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, availability: event.target.value as "in_stock" | "out_of_stock" | "preorder" } : item))}><option value="in_stock">In stock</option><option value="preorder">Preorder</option><option value="out_of_stock">Out of stock</option></select></div>
@@ -261,9 +264,10 @@ export function ProductEditor({
           </div>)}
         </div> : <>
           <div className="wide unit-options-toggle"><span>This product has no saved variants yet. Add color variants or size/pack options with separate prices and stock.</span><div className="product-editor-option-actions">{categoryProductPreset(categories.find((item) => item._id === category)) && <button type="button" className="button-secondary" onClick={() => changeCategory(category)}>Use category suggestions</button>}<button type="button" className="button-secondary" onClick={() => setVariants([{ label: "", price: "", stock: "" }])}>Add size / pack option</button><button type="button" className="button-secondary" onClick={() => setVariants([{ label: "", colorHex: "#000000", price: "", stock: "" }])}>Add color variant</button></div></div>
-          <div className="field"><label htmlFor="edit-product-price">Regular price per {unitLabel(unit)} (৳)</label><input id="edit-product-price" type="number" min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} required /></div>
+          <div className="field regular-price-field"><label htmlFor="edit-product-price">Regular price per {unitLabel(unit)} (৳)</label><input id="edit-product-price" type="number" min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} required /></div>
           <div className="field"><label htmlFor="edit-product-discount">Sale price per {unitLabel(unit)} (৳, optional)</label><input id="edit-product-discount" type="number" min="0" step="0.01" value={discountPrice} onChange={(event) => setDiscountPrice(event.target.value)} /></div>
           <div className="field"><label htmlFor="edit-product-stock">Stock ({unitLabel(unit)})</label><input id="edit-product-stock" type="number" min="0" step={quantityStep(unit)} value={stock} onChange={(event) => setStock(event.target.value)} required /></div>
+          <div className="field"><label htmlFor="edit-product-availability">Availability</label><select id="edit-product-availability" value={availability} onChange={(event) => setAvailability(event.target.value as "in_stock" | "out_of_stock" | "preorder")}><option value="in_stock">In stock</option><option value="preorder">Preorder</option><option value="out_of_stock">Out of stock</option></select></div>
         </>}
 
         {userRole !== "vendor" && <div className="field"><label htmlFor="edit-product-vendor">Vendor</label><select id="edit-product-vendor" value={vendor} onChange={(event) => setVendor(event.target.value)}><option value="">Store product</option>{vendors.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.email}</option>)}</select></div>}

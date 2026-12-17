@@ -1562,8 +1562,39 @@ button {
   color: var(--emerald);
 }
 .price-row del {
-  color: #a8a8a8;
-  font-size: 11px;
+  color: #525c66;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration-thickness: 1.5px;
+}
+.product-original-price {
+  color: #525c66 !important;
+  font-size: 14px !important;
+  font-weight: 650;
+  text-decoration-thickness: 1.5px;
+}
+.product-savings {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-top: 5px;
+  padding: 4px 8px;
+  border: 1px solid #b7dfc7;
+  border-radius: 6px;
+  background: #effaf3;
+  color: #17623b;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.product-detail-savings {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.variant-original-price {
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 12px !important;
 }
 .price-row span {
   color: var(--muted);
@@ -1677,6 +1708,10 @@ button {
   text-align: left;
   cursor: pointer;
 }
+.product-variant-option strong {
+  font-size: 15px;
+  line-height: 1.4;
+}
 .product-variant-option.selected {
   border-color: var(--primary-bg);
   box-shadow: 0 0 0 1px var(--primary-bg);
@@ -1686,7 +1721,8 @@ button {
   font-weight: 700;
 }
 .product-variant-option small {
-  color: var(--muted);
+  color: #526170;
+  font-size: 12px;
 }
 .product-variant-option:disabled {
   opacity: .55;
@@ -1699,12 +1735,13 @@ button {
   margin-top: 8px;
 }
 .product-card-variant {
-  padding: 4px 10px;
+  min-height: 34px;
+  padding: 6px 11px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: #fff;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: border-color .15s, background .15s, color .15s;
@@ -4203,9 +4240,42 @@ button {
   display: block;
   max-width: 290px;
   margin-top: 5px;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.6;
+  color: #465361;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.admin-regular-price {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #fff3d6;
+  color: #7a3e00;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration-thickness: 1px;
+}
+.product-variant-row .field label {
+  color: #263445;
+  font-size: 13px;
+}
+.product-variant-row .field input,
+.product-variant-row .field select {
+  color: #17212b;
+  font-size: 14px;
+}
+.regular-price-field label {
+  color: #7a3e00 !important;
+}
+.regular-price-field input {
+  border-color: #d69528 !important;
+  background: #fff8e9 !important;
+  color: #603900 !important;
+  font-weight: 650;
+}
+.regular-price-field input:focus {
+  border-color: #a96800 !important;
+  box-shadow: 0 0 0 3px rgba(169, 104, 0, .18) !important;
 }
 .delivery-review-note {
   margin: 0 0 14px;

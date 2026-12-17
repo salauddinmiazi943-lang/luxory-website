@@ -30,6 +30,7 @@ const productInput = z.object({
   discountPrice: z.number().min(0).nullable().optional(), resellerPrice: z.number().min(0).nullable().optional(), wholesalerPrice: z.number().min(0).nullable().optional(),
   resellerMoq: z.number().min(0.01).max(100_000).nullable().optional(), wholesalerMoq: z.number().min(0.01).max(100_000).nullable().optional(),
   stock: z.number().min(0).max(100_000).optional(),
+  availability: z.enum(["in_stock", "out_of_stock", "preorder"]).optional(),
   unit: z.enum(productUnits).optional(), variants: z.array(productVariant).max(30).optional(),
   category: z.string().regex(/^[a-f\d]{24}$/i).optional(), images: z.array(cloudinaryUrl()).max(12).optional(),
   attributeValues: z.record(z.string(), attributeValue).optional(),
@@ -188,6 +189,13 @@ export async function PATCH(request: Request, { params }: Context) {
       return Response.json({ error: "Vendor not found or inactive" }, { status: 400 });
     }
     const changes: Record<string, unknown> = { ...parsed.data };
+    if (parsed.data.stock !== undefined) {
+      changes.availability = parsed.data.stock > 0
+        ? parsed.data.availability ?? "in_stock"
+        : "out_of_stock";
+    } else if (parsed.data.availability !== undefined) {
+      changes.availability = Number(item.stock) > 0 ? parsed.data.availability : "out_of_stock";
+    }
     if (nextVariants.length) {
       if (parsed.data.variants) {
         const currentVariantIds = new Map(currentVariants.map((variant) => [variant.label.trim().toLowerCase(), variant._id]));
@@ -204,6 +212,11 @@ export async function PATCH(request: Request, { params }: Context) {
       }
       changes.price = nextPrice;
       changes.stock = nextStock;
+      changes.availability = parsed.data.variants?.some((variant) => variant.availability === "preorder")
+        ? "preorder"
+        : parsed.data.variants?.some((variant) => variant.availability === "in_stock")
+          ? "in_stock"
+          : "out_of_stock";
     }
     if (parsed.data.title) changes.title = await translated(parsed.data.title);
     if (parsed.data.description) changes.description = await translated(parsed.data.description);

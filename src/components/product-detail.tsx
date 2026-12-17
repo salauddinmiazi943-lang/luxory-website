@@ -219,10 +219,10 @@ export function ProductDetail({ slug }: { slug: string }) {
         <h1>{name}</h1>
         <div className="detail-price" style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
           <strong>{formatBdt(pricing.current)}</strong>
-          {pricing.discountPercent > 0 ? <del style={{ color: "var(--muted)", fontSize: 15 }}>{formatBdt(pricing.original)}</del> : null}
+          {pricing.discountPercent > 0 ? <del className="product-original-price">{formatBdt(pricing.original)}</del> : null}
           {pricing.discountPercent > 0 ? <span className="sale-tag" style={{ position: "static" }}>{pricing.discountPercent}% OFF</span> : null}
         </div>
-        {pricing.discountPercent > 0 ? <p className="subtle" style={{ margin: "4px 0 0", fontSize: 13 }}>
+        {pricing.discountPercent > 0 ? <p className="product-savings product-detail-savings">
           Save {formatBdt(pricing.original - pricing.current)} ({pricing.discountPercent}%)
         </p> : null}
         {description && <div className="product-description"><p>{description}</p></div>}
@@ -241,7 +241,7 @@ export function ProductDetail({ slug }: { slug: string }) {
               <strong>{variant.colorHex && <span className="colour-swatch" style={{ background: variant.colorHex, marginRight: 7 }} />}{normalizeStoreCopy(variant.label)}</strong>
               {(() => {
                 const variantPricing = resolveVariantPricing(variant);
-                return <span>{variantPricing.discountPercent > 0 ? <><del className="subtle" style={{ marginRight: 6 }}>{formatBdt(variantPricing.original)}</del><strong>{formatBdt(variantPricing.current)}</strong></> : formatBdt(variantPricing.current)}</span>;
+                return <span>{variantPricing.discountPercent > 0 ? <><del className="product-original-price variant-original-price">{formatBdt(variantPricing.original)}</del><strong>{formatBdt(variantPricing.current)}</strong></> : formatBdt(variantPricing.current)}</span>;
               })()}
               <small>{variant.stock > 0 ? `${variant.stock} ${t("inStock")}` : t("outOfStock")}</small>
             </button>)}

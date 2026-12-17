@@ -461,6 +461,7 @@ const productSchema = new Schema({
   resellerMoq: { type: Number, min: 0.01, default: 1 },
   wholesalerMoq: { type: Number, min: 0.01, default: 1 },
   stock: { type: Number, required: true, min: 0, default: 0 },
+  availability: { type: String, enum: ["in_stock", "out_of_stock", "preorder"], default: "in_stock" },
   unit: { type: String, enum: productUnits, default: "piece" },
   variants: { type: [productVariantSchema], default: [] },
   attributeValues: { type: Schema.Types.Mixed, default: {} },

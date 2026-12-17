@@ -82,9 +82,9 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
     {typeof product.rating === "number" && product.rating > 0 ? <div className="subtle" style={{ fontSize: 12, marginTop: 2 }}>★ {product.rating.toFixed(1)}{product.reviewCount ? ` (${product.reviewCount})` : ""}</div> : null}
     <div className="price-row" style={{ flexWrap: "wrap" }}>
       <strong>{pricing.hasVariants && !pricing.selected ? "From " : ""}{formatBdt(pricing.current)}</strong>
-      {pricing.discountPercent > 0 && <del>{formatBdt(pricing.original)}</del>}
+      {pricing.discountPercent > 0 && <del className="product-original-price">{formatBdt(pricing.original)}</del>}
     </div>
-    {pricing.discountPercent > 0 && <div className="subtle" style={{ fontSize: 12, marginTop: 3 }}>
+    {pricing.discountPercent > 0 && <div className="product-savings">
       Save {formatBdt(pricing.original - pricing.current)} · {pricing.discountPercent}% off
     </div>}
     {variants.length > 0 ? <div className="product-card-variants" aria-label={t("productOption")}>
