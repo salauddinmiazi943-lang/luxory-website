@@ -13,6 +13,13 @@ type Announcement = {
   order?: number;
 };
 
+function readableTitle(value: string | undefined) {
+  const title = value?.trim() ?? "";
+  if (!title || !Array.from(title).every((character) => character.charCodeAt(0) <= 0xff)) return title;
+  const decoded = new TextDecoder().decode(Uint8Array.from(title, (character) => character.charCodeAt(0)));
+  return decoded.includes("\ufffd") ? title : decoded.trim();
+}
+
 export function AnnouncementBar() {
   const { locale } = useStore();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -30,17 +37,20 @@ export function AnnouncementBar() {
 
   if (announcements.length === 0) return null;
   const displayAnnouncements = announcements.flatMap((item) => {
-    const localized = locale === "bn" ? item.title?.bn?.trim() : item.title?.en?.trim();
-    const hasBengali = Boolean(localized && /[\u0980-\u09ff]/.test(localized));
-    const romanizedBengali = Boolean(localized && isRomanizedBengali(localized));
-    const clean = Boolean(localized && !localized.includes("?") && !romanizedBengali && (locale === "en" ? !hasBengali : hasBengali));
-    if (!clean || !localized) return [];
-    return [{ item, title: localized }];
+    const titles = locale === "bn"
+      ? [{ value: readableTitle(item.title?.bn), language: "bn" }, { value: readableTitle(item.title?.en), language: "en" }]
+      : [{ value: readableTitle(item.title?.en), language: "en" }, { value: readableTitle(item.title?.bn), language: "bn" }];
+    const title = titles.find(({ value, language }) => {
+      if (!value || value.includes("?") || isRomanizedBengali(value)) return false;
+      const hasBengali = /[\u0980-\u09ff]/.test(value);
+      return language === "bn" ? hasBengali : !hasBengali;
+    })?.value ?? (locale === "bn" ? "সারা বাংলাদেশে বিনামূল্যে ডেলিভারি" : "Free delivery nationwide");
+    return [{ item, title }];
   });
   if (displayAnnouncements.length === 0) return null;
   // একটি group-কে এতটুকু চওড়া করুন যাতে পুরো bar ভরে যায় — নাহলে খুব কম item হলে
   // লেখাগুলোর মাঝখানে ফাঁকা জায়গা দেখায় এবং scroll-টা এলোমেলো লাগে।
-  const minItems = 6;
+  const minItems = 3;
   const copies = Math.max(1, Math.ceil(minItems / displayAnnouncements.length));
   const fill = Array.from({ length: copies }, () => displayAnnouncements).flat();
 

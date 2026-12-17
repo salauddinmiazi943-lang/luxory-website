@@ -424,14 +424,14 @@ button {
   white-space: nowrap;
   overflow: hidden;
   line-height: 1.4;
-  animation: announcement-marquee 60s linear infinite;
+  animation: announcement-marquee 70s linear infinite;
   will-change: transform;
 }
 .announcement-group {
   display: flex;
   align-items: center;
-  gap: 2.5rem;
-  padding-right: 2.5rem;
+  gap: 1.5rem;
+  padding-right: 1.5rem;
   flex-shrink: 0;
 }
 .announcement-item {
