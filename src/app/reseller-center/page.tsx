@@ -1,8 +1,13 @@
 import Link from "next/link";
+import type { Metadata } from "next";
 import { requireUser } from "@/lib/auth";
 import { TradeRequestCenter } from "@/components/trade-request-center";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Reseller Center",
+  robots: { index: false, follow: false },
+};
 
 export default async function ResellerCenterPage() {
   const access = await requireUser(["reseller", "admin", "super_admin"]);

@@ -36,6 +36,8 @@ A bilingual (English/Bangla) electronics storefront built with Next.js App Route
 | `NEXT_PUBLIC_MESSENGER_URL` | Messenger contact link shown with product contact options |
 | `VENDOR_PRODUCTS_REQUIRE_APPROVAL` | Set to `false` to publish vendor product edits immediately; defaults to approval required |
 
+Set `NEXT_PUBLIC_SITE_URL` in the production deployment to the site's canonical HTTPS origin (for example, `https://shop.example.com`, with no path). Without it, production indexing is intentionally disabled and the sitemap is empty.
+
 Configure Atlas network access for the app host and use a database user with only the permissions the app needs. The connection uses the current `cluster0.gk9hloq.mongodb.net` shard hosts directly to avoid SRV DNS lookups; if you replace the Atlas cluster, update its shard hosts and replica-set name in `src/lib/db.ts`. The seed command uses values from `.env.local` and creates the initial admin only when the email is not already present; it does not overwrite existing credentials.
 
 ### Cloudinary uploads

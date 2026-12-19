@@ -12,10 +12,11 @@ import { formatBdt, resolveProductPricing, resolveVariantPricing } from "@/lib/p
 import { localizedValue, normalizeStoreCopy, sanitizeProductDescription } from "@/lib/localization";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 
-type Detail = ProductView & {
+export type ProductDetailData = ProductView & {
   description?: { en: string; bn?: string };
   productDetails?: string;
   sku?: string;
+  availability?: string;
   category?: { name?: { en: string; bn?: string } };
   stock?: number;
   unit?: string;
@@ -23,10 +24,10 @@ type Detail = ProductView & {
 };
 type ProductComment = { _id: string; customerName: string; message: string; rating?: number; images?: string[]; createdAt: string; adminReply?: string; repliedAt?: string };
 
-export function ProductDetail({ slug }: { slug: string }) {
+export function ProductDetail({ slug, initialProduct }: { slug: string; initialProduct: ProductDetailData }) {
   const { locale, addToCart, t, toggleWishlist, isWishlisted } = useStore();
   const router = useRouter();
-  const [product, setProduct] = useState<Detail | null>(null);
+  const [product, setProduct] = useState<ProductDetailData | null>(initialProduct);
   const [error, setError] = useState("");
   const [comments, setComments] = useState<ProductComment[]>([]);
   const [commentError, setCommentError] = useState("");
@@ -48,7 +49,7 @@ export function ProductDetail({ slug }: { slug: string }) {
   useEffect(() => {
     let active = true;
     fetch(`/api/products/${encodeURIComponent(slug)}`).then(async (response) => {
-      const result = await response.json() as { item?: Detail; error?: string };
+      const result = await response.json() as { item?: ProductDetailData; error?: string };
       if (!response.ok || !result.item) throw new Error(result.error || "Product not found");
       if (!active) return;
       setProduct(result.item);
@@ -61,7 +62,8 @@ export function ProductDetail({ slug }: { slug: string }) {
           .catch((reason: unknown) => console.error("Could not load related products.", reason));
       }
     }).catch((reason: unknown) => {
-      if (active) setError(reason instanceof Error ? reason.message : "Could not load product");
+      if (active && !initialProduct) setError(reason instanceof Error ? reason.message : "Could not load product");
+      else if (active) console.error("Could not refresh the server-rendered product.", reason);
     });
     fetch(`/api/products/${encodeURIComponent(slug)}/comments`).then(async (response) => {
       const result = await response.json() as { items?: ProductComment[]; error?: string };
@@ -71,7 +73,7 @@ export function ProductDetail({ slug }: { slug: string }) {
       if (active) setCommentError(reason instanceof Error ? reason.message : t("commentLoadFailed"));
     }).finally(() => { if (active) setLoadingComments(false); });
     return () => { active = false; };
-  }, [slug, t]);
+  }, [slug, t, initialProduct]);
   async function uploadCommentImages(event: React.ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
     const files = Array.from(input.files ?? []);

@@ -13,11 +13,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   await connectDb();
   const [products, categories] = await Promise.all([
     Product.find({ active: true, approved: true, deletedAt: { $exists: false } })
-      .select("slug updatedAt")
-      .lean(),
+      .select("slug images updatedAt")
+      .lean<Array<{ slug: string; images: string[]; updatedAt?: Date }>>(),
     Category.find({ active: true, archived: { $ne: true } })
       .select("slug updatedAt")
-      .lean(),
+      .lean<Array<{ slug: string; updatedAt?: Date }>>(),
   ]);
   const staticPaths = ["/", "/products", "/about", "/contact", "/services", "/privacy-policy", "/terms", "/shipping-returns"];
 
@@ -33,11 +33,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly" as const,
       priority: 0.7,
     })),
-    ...products.map((product) => ({
-      url: new URL(`/products/${encodeURIComponent(product.slug)}`, `${baseUrl}/`).toString(),
-      lastModified: product.updatedAt,
-      changeFrequency: "weekly" as const,
-      priority: 0.8,
-    })),
+    ...products.map((product) => {
+      const images = product.images.filter((image) => image.startsWith("https://"));
+      return {
+        url: new URL(`/products/${encodeURIComponent(product.slug)}`, `${baseUrl}/`).toString(),
+        lastModified: product.updatedAt,
+        changeFrequency: "weekly" as const,
+        priority: 0.8,
+        ...(images.length ? { images } : {}),
+      };
+    }),
   ];
 }
