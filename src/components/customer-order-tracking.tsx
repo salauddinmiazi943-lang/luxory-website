@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "@/components/store-context";
 import { DeliveryMap, type DeliveryMapPoint } from "@/components/delivery-map";
+import { customerDeliveryStep } from "@/lib/delivery-status";
 
 type Location = { latitude: number; longitude: number; updatedAt?: string };
 type TrackingSnapshot = {
@@ -22,14 +23,6 @@ const steps = [
 ];
 
 const isTrackingActive = (status?: string) => status === "shipped" || status === "partially_delivered";
-
-function activeStep(status: string, progress?: string) {
-  if (status === "delivered" || progress === "delivered") return 4;
-  if (status === "failed" || progress === "failed" || progress === "out_for_delivery") return 3;
-  if (status === "shipped" || status === "partially_delivered" || progress === "assigned" || progress === "picked_up") return 2;
-  if (status === "confirmed") return 1;
-  return 0;
-}
 
 export function CustomerOrderTracking({
   orderId,
@@ -51,7 +44,7 @@ export function CustomerOrderTracking({
   const isCancelled = currentStatus === "cancelled";
   const isFailed = currentStatus === "failed" || currentProgress === "failed";
   const isInTransit = isTrackingActive(currentStatus) && currentProgress !== "delivered" && currentProgress !== "failed";
-  const currentStep = activeStep(currentStatus, currentProgress);
+  const currentStep = customerDeliveryStep(currentStatus, currentProgress);
   const localeKey = locale === "bn" ? "bn" : "en";
 
   useEffect(() => {

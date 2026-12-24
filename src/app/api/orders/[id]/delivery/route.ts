@@ -11,6 +11,7 @@ import { awardOrderCoinsIfEligible } from "@/lib/coin-rewards";
 import { issueRewardVouchersIfEligible } from "@/lib/reward-vouchers";
 import { recordStockMovements } from "@/lib/stock-movements";
 import { orderIdFilter } from "@/lib/order-id";
+import { canAdminAdvanceDeliveryProgress } from "@/lib/delivery-status";
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const schema = z.discriminatedUnion("action", [
@@ -250,8 +251,11 @@ export async function POST(request: Request, { params }: Context) {
       if (!["shipped", "failed"].includes(order.status)) {
         return Response.json({ error: "Only shipped orders can have delivery progress updates" }, { status: 409 });
       }
-      const currentProgress = order.delivery.progress ?? "assigned";
-      if (!deliveryProgressTransitions[currentProgress]?.includes(action.status)) {
+      const currentProgress = (order.delivery.progress ?? "assigned") as "assigned" | "picked_up" | "out_for_delivery" | "delivered" | "failed";
+      const allowed = admin
+        ? canAdminAdvanceDeliveryProgress(currentProgress, action.status)
+        : deliveryProgressTransitions[currentProgress]?.includes(action.status);
+      if (!allowed) {
         return Response.json({ error: "This delivery progress step is not available yet" }, { status: 409 });
       }
       order.delivery.progress = action.status;
