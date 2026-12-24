@@ -13,7 +13,7 @@ export async function GET(request: Request, { params }: Context) {
   const orderFilter = orderIdFilter(id);
   if (!orderFilter) return Response.json({ error: "Invalid order id" }, { status: 400 });
   try {
-    const access = await requireUser(["customer"]);
+    const access = await requireUser(["customer", "super_admin", "admin", "vendor", "delivery_staff"]);
     const customer = "error" in access ? null : access.user;
     const accessKey = new URL(request.url).searchParams.get("accessKey") ?? "";
     await connectDb();

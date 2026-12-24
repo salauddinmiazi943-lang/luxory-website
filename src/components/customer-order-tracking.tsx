@@ -70,7 +70,12 @@ export function CustomerOrderTracking({
           window.clearInterval(timer);
         }
       } catch (reason) {
-        if (active) setTrackingError(reason instanceof Error ? reason.message : "Could not load courier location");
+        if (active) {
+          const message = reason instanceof Error ? reason.message : "Could not load courier location";
+          setTrackingError(message === "Order not found"
+            ? (locale === "bn" ? "এই অর্ডারের লাইভ অবস্থান এখন উপলভ্য নয়।" : "Live location is not available for this order.")
+            : message);
+        }
       } finally {
         pending = false;
       }
@@ -81,7 +86,7 @@ export function CustomerOrderTracking({
       active = false;
       window.clearInterval(timer);
     };
-  }, [accessKey, orderId, progress, status]);
+  }, [accessKey, locale, orderId, progress, status]);
 
   const points = useMemo(() => {
     const result: DeliveryMapPoint[] = [];

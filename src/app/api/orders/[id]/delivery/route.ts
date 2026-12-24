@@ -267,6 +267,9 @@ export async function POST(request: Request, { params }: Context) {
       });
       audit(order, id, access.user, `delivery_${action.status}`);
     } else if (action.action === "delivered" || action.action === "failed") {
+      if (action.action === "delivered" && order.delivery.progress !== "out_for_delivery") {
+        return Response.json({ error: "Mark the order out for delivery before recording it as delivered" }, { status: 409 });
+      }
       const affected = order.items.filter((item) => {
         const handovers = order.delivery.handovers.filter((entry) => String(entry.productId) === String(item.productId) && String(entry.variantId ?? "") === String(item.variantId ?? ""));
         const assignedToActor = handovers.some((entry) => entry.assignedTo === actorId);
