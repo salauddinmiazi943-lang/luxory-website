@@ -245,9 +245,6 @@ export async function POST(request: Request, { params }: Context) {
       order.delivery.cod.settledBy = actorId;
       audit(order, id, access.user, "admin_settled_order_cod", `${action.amount} settled; ${order.delivery.cod.discrepancy} discrepancy`);
     } else if (action.action === "progress") {
-      if (!order.delivery.assignment) {
-        return Response.json({ error: "Assign this order to delivery staff before updating its progress" }, { status: 409 });
-      }
       if (!["shipped", "failed"].includes(order.status)) {
         return Response.json({ error: "Only shipped orders can have delivery progress updates" }, { status: 409 });
       }

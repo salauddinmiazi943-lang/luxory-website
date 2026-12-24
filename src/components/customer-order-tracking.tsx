@@ -72,9 +72,7 @@ export function CustomerOrderTracking({
       } catch (reason) {
         if (active) {
           const message = reason instanceof Error ? reason.message : "Could not load courier location";
-          setTrackingError(message === "Order not found"
-            ? (locale === "bn" ? "এই অর্ডারের লাইভ অবস্থান এখন উপলভ্য নয়।" : "Live location is not available for this order.")
-            : message);
+          setTrackingError(message === "Order not found" ? "" : message);
         }
       } finally {
         pending = false;

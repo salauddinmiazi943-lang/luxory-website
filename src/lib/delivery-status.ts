@@ -1,5 +1,10 @@
 export type DeliveryProgress = "assigned" | "picked_up" | "out_for_delivery" | "delivered" | "failed";
 
+export function shouldShowAdminOutForDelivery(orderStatus?: string, progress?: DeliveryProgress | string) {
+  return (orderStatus === "shipped" || orderStatus === "failed")
+    && (!progress || progress === "assigned" || progress === "picked_up");
+}
+
 export function canAdminAdvanceDeliveryProgress(current: DeliveryProgress | undefined, next: DeliveryProgress) {
   const from = current ?? "assigned";
   const transitions: Record<DeliveryProgress, DeliveryProgress[]> = {
