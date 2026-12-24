@@ -17,6 +17,7 @@ import { VendorPermissionsManager } from "@/components/vendor-permissions-manage
 import { AdminHomepageContent } from "@/components/admin-homepage-content";
 import { OfferManager } from "@/components/offer-manager";
 import { AdminWhatsAppSettings } from "@/components/admin-whatsapp-settings";
+import { AdminSmsSettings } from "@/components/admin-sms-settings";
 import { AdminDeliveryTracking } from "@/components/admin-delivery-tracking";
 import { isVideoMediaUrl } from "@/lib/media";
 import {
@@ -634,11 +635,13 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     setError(""); setNotice("");
     try {
       const response = await fetch(url, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
-      const _safeText_result = await response.text(); let result: { error?: string; temporaryPassword?: string; keptInactive?: string[] } = {};
+      const _safeText_result = await response.text(); let result: { error?: string; temporaryPassword?: string; keptInactive?: string[]; notificationError?: string } = {};
       try { result = _safeText_result ? JSON.parse(_safeText_result) : {}; } catch { result = { error: _safeText_result?.startsWith("<") ? "Server returned an invalid response." : "Invalid server response" }; }
       if (!response.ok) throw new Error(result.error || "Could not update");
       await load(tab);
-      setNotice(result.temporaryPassword
+      if (result.notificationError) {
+        setError(result.notificationError);
+      } else setNotice(result.temporaryPassword
         ? `Vendor approved. Share this temporary password securely: ${result.temporaryPassword}`
         : result.keptInactive?.length
           ? `${result.keptInactive.length} product(s) restored as inactive because the vendor account is not active.`
@@ -785,6 +788,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           : tab === "Password" ? <ChangePasswordPanel />
           : tab === "Homepage Content" ? <AdminHomepageContent canEdit={can("homepage_content.view") && can("homepage_content.edit")} />
           : tab === "WhatsApp Settings" ? <AdminWhatsAppSettings canEdit={can("whatsapp_settings.view") && can("whatsapp_settings.edit")} />
+          : tab === "SMS Settings" ? <AdminSmsSettings canEdit={can("sms_settings.view") && can("sms_settings.edit")} />
           : tab === "Approved Vendors" && user.role === "super_admin" ? <VendorPermissionsManager />
           : tab === "Coin & Reward Settings" ? <CoinRewardSettingsPanel />
           : tab === "Rewards & Vouchers Monitor" ? <RewardsVouchersMonitor />

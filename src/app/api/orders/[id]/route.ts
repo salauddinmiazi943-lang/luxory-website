@@ -10,6 +10,8 @@ import { verifyDeliveryAccessKey } from "@/lib/delivery-security";
 import { awardOrderCoinsIfEligible } from "@/lib/coin-rewards";
 import { recordStockMovements } from "@/lib/stock-movements";
 import { orderIdFilter } from "@/lib/order-id";
+import { renderOrderConfirmationMessage } from "@/lib/order-confirmation-sms";
+import { getSmsOtpConfiguration, sendSmsNotification } from "@/lib/sms-otp";
 
 const schema = z.object({
   status: z.enum(["pending", "confirmed", "shipped", "delivered", "cancelled"]),
@@ -110,6 +112,25 @@ export async function PATCH(request: Request, { params }: Context) {
       `${previousStatus} -> ${order.status}; actor ${access.user.id}`,
     ));
     await order.save();
+    let confirmationSmsError: string | undefined;
+    if (admin && previousStatus === "pending" && order.status === "confirmed") {
+      try {
+        const smsConfiguration = await getSmsOtpConfiguration();
+        if (smsConfiguration.orderConfirmationSmsEnabled) {
+          const orderNumber = String(order._id).slice(-8).toUpperCase();
+          const total = Number(order.total).toLocaleString("en-BD");
+          const message = renderOrderConfirmationMessage(
+            smsConfiguration.orderConfirmationMessageTemplate,
+            orderNumber,
+            total,
+          );
+          await sendSmsNotification(order.customerInfo.phone, message, smsConfiguration);
+        }
+      } catch (error) {
+        console.error(`Order confirmation SMS failed for order ${id}.`, error);
+        confirmationSmsError = "Order was confirmed, but the confirmation SMS could not be sent. Check SMS settings and BulkSMSBD status.";
+      }
+    }
     if (order.status === "delivered") {
       try { await awardOrderCoinsIfEligible(id); } catch { /* non-fatal */ }
     }
@@ -130,7 +151,7 @@ export async function PATCH(request: Request, { params }: Context) {
       actorRole: access.user.role,
       note: "অর্ডার বাতিল · স্টক ফেরত",
     })));
-    return Response.json({ item: order });
+    return Response.json({ item: order, ...(confirmationSmsError ? { notificationError: confirmationSmsError } : {}) });
   } catch (error) {
     console.error("PATCH /api/orders/[id] error:", error);
     if (error instanceof Error && error.name === "VersionError") {

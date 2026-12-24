@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { HomeStorefront } from "@/components/home-storefront";
 import { canonicalSiteUrl } from "@/config/server";
+import { getHomepageData, type HomepageData } from "@/lib/homepage-data";
+
+export const dynamic = "force-dynamic";
 
 const canonical = canonicalSiteUrl("/");
 const title = "India-Sourced Sarees in Bangladesh";
@@ -12,6 +15,12 @@ export const metadata: Metadata = {
   ...(canonical ? { alternates: { canonical } } : {}),
 };
 
-export default function Home() {
-  return <HomeStorefront />;
+export default async function Home() {
+  let data: HomepageData | null = null;
+  try {
+    data = await getHomepageData();
+  } catch (error) {
+    console.error("Could not preload homepage data.", error);
+  }
+  return <HomeStorefront data={data} />;
 }

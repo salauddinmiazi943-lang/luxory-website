@@ -2,6 +2,7 @@
 import { resolveDeliveryRuleConfig } from "@/lib/delivery-charge";
 import { connectDb } from "@/lib/db";
 import { PaymentMethodSetting } from "@/lib/models";
+import { getSmsOtpConfiguration } from "@/lib/sms-otp";
 
 type PaymentMethodConfig = {
   method: "COD" | "BKASH" | "NAGAD" | "ROCKET" | "BANK";
@@ -22,9 +23,10 @@ const DEFAULT_PAYMENT_METHODS: PaymentMethodConfig[] = [
 
 export async function GET() {
   try {
-    const delivery = await resolveDeliveryRuleConfig();
-    let paymentMethods = DEFAULT_PAYMENT_METHODS.map((m) => ({ ...m }));
     await connectDb();
+    const delivery = await resolveDeliveryRuleConfig();
+    const smsOtp = await getSmsOtpConfiguration();
+    let paymentMethods = DEFAULT_PAYMENT_METHODS.map((m) => ({ ...m }));
     const saved = await PaymentMethodSetting.find().lean();
     if (saved.length) {
       paymentMethods = DEFAULT_PAYMENT_METHODS.map((def) => {
@@ -40,7 +42,7 @@ export async function GET() {
         };
       });
     }
-    return Response.json({ delivery, paymentMethods, defaultDeliveryCharge: delivery.insideDhakaCharge });
+    return Response.json({ delivery, paymentMethods, smsOtpEnabled: smsOtp.enabled, defaultDeliveryCharge: delivery.insideDhakaCharge });
   } catch (error) {
     return apiError(error);
   }

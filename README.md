@@ -24,6 +24,7 @@ A bilingual (English/Bangla) electronics storefront built with Next.js App Route
 | `MONGO_USER` | MongoDB Atlas database username |
 | `MONGO_PASS` | MongoDB Atlas database user's password |
 | `JWT_SECRET` | Random signing key of at least 32 characters |
+| `BULKSMSBD_API_KEY` | Optional server-only BulkSMSBD API key; an admin-managed encrypted key can override it |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret; server only |
@@ -48,6 +49,10 @@ All category, banner, product, and vendor-document uploads use signed Cloudinary
 
 When `TRANSLATE_API_URL` is set, the app sends English text to a LibreTranslate-compatible endpoint with `{ "q": "...", "source": "en", "target": "bn", "format": "text" }`. The endpoint must return a `translatedText` string. If it is unset, unavailable, times out, or returns an unusable response, the English text is saved as the Bangla fallback. Admins can update the stored English and Bangla fields independently.
 
+### SMS OTP checkout
+
+Set `BULKSMSBD_API_KEY` in the private `.env.local` / deployment environment, then open **Admin → SMS Settings** to enter the BulkSMSBD sender ID and OTP message template (`{otp}` is replaced by the six-digit code). Admins can also enable a separate order-confirmation SMS and edit its template (`{orderNumber}` and `{total}` are replaced when an admin confirms an order). Admins can provide an API key in that page; admin-entered keys are encrypted in MongoDB using `JWT_SECRET`, never returned to the browser, and take precedence over the environment key. Keep `JWT_SECRET` stable while an encrypted admin key is stored. SMS OTP and order-confirmation SMS are independently disabled until enabled in settings. Once OTP is enabled, checkout requires verification before creating an order; codes expire after five minutes, and each number is limited to one OTP per 60 seconds and five OTPs per Bangladesh calendar day.
+
 ### Delivery assignment and live tracking
 
 Admins with booking-management permission can assign eligible shipped orders to active delivery staff from Customer Orders. Delivery staff use their normal account credentials; signing in redirects them to `/delivery`, where they can review assigned orders, start delivery, and complete or report a failed attempt. Completing delivery updates the order status through the existing order workflow.
@@ -63,7 +68,7 @@ After delivery staff sign in, the browser asks for location permission; if grant
 - Product WhatsApp and Messenger links with prefilled product details and a WhatsApp Web fallback
 - Production-only canonical metadata, robots rules and a database-backed product/category sitemap
 - Local-storage cart with authenticated customer cart synchronization
-- COD checkout, stock validation/reservation, customer order history, and status flow
+- COD checkout, SMS-verified phone numbers when enabled, stock validation/reservation, customer order history, and status flow
 - Customer signup/login and role-specific admin/vendor dashboards
 - Permission-checked category, banner, product, featured-product, booking, vendor-application and contact-message APIs
 - Vendor applications, Cloudinary document uploads, approval and account activation/creation
@@ -74,7 +79,9 @@ After delivery staff sign in, the browser asks for location permission; if grant
 
 - `/api/auth/*`: register, login, logout and current session
 - `/api/products`, `/api/categories`, `/api/banners`: public catalog reads and permission-protected management
-- `/api/cart`, `/api/orders`: customer cart sync and COD orders; vendors see orders containing their items
+- `/api/cart`, `/api/orders`: customer cart sync and orders; vendors see orders containing their items
+- `/api/checkout/otp/*`: checkout SMS OTP sending and verification
+- `/api/admin/sms-settings`: permission-protected SMS OTP settings
 - `/api/vendor-applications`, `/api/contact`: public forms with protected admin views/decisions
 - `/api/admin/*`: summary and super-admin-only sub-admin management
 - `/api/upload/signature`: restricted Cloudinary upload signatures

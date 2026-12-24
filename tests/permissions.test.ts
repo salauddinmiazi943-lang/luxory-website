@@ -27,8 +27,10 @@ test("registered permissions remain independent and control menu visibility", ()
   assert.equal(allowed(admin, "products.delete"), false);
   assert.equal(hasRegisteredAdminFeature(admin, "products"), true);
   assert.equal(hasRegisteredAdminFeature(admin, "categories"), false);
+  assert.equal(hasRegisteredAdminFeature(admin, "sms_settings"), false);
   assert.equal(allowed(admin, "messages.view"), true);
   assert.equal(allowed(admin, "messages.delete"), false);
+  assert.equal(allowed(admin, "sms_settings.edit"), false);
 });
 
 test("at least ten independently selected grants are authorized only when explicitly stored", () => {
@@ -61,6 +63,8 @@ test("legacy grouped and section permissions keep their former broad access", ()
   assert.equal(allowed({ role: "admin", adminSections: ["view_customer_orders"] }, "customer_orders.view"), true);
   assert.equal(allowed({ role: "admin", adminSections: ["view_customer_orders"] }, "customer_orders.manage"), false);
   assert.equal(allowed({ role: "admin", adminSections: ["manage_customer_orders"] }, "customer_orders.manage"), true);
+  assert.equal(allowed({ role: "admin", adminSections: ["sms_settings"] }, "sms_settings.edit"), true);
+  assert.equal(allowed({ role: "admin", permissions: ["manage_bookings"] }, "sms_settings.view"), true);
 });
 
 test("super-admin bypasses delegated grants but account roles cannot access them", () => {

@@ -11,36 +11,37 @@ import { HeroSlider } from "@/components/hero-slider";
 import { OfferCategoriesSection } from "@/components/offer-categories-section";
 import { HERO_AUTOPLAY_MS, HERO_TRANSITION_MS, type HeroSlide } from "@/config/banners";
 import { normalizeHomepageLink, type HomepageContent } from "@/lib/homepage-content";
+import type { HomepageData } from "@/lib/homepage-data";
 import { isVideoMediaUrl } from "@/lib/media";
 import { containsOfferClaims, containsUnsupportedCatalogClaims, localizedValue } from "@/lib/localization";
 
-type Banner = { _id: string; image: string; media?: string[]; title: { en: string; bn?: string }; subtitle: { en: string; bn?: string }; buttonText?: { en?: string; bn?: string }; link?: string; bgColor?: string };
-type Category = { _id: string; slug: string; name: { en: string; bn?: string }; image?: string; isActive?: boolean; order?: number };
 const promotionIcons = [Truck, Sparkles, Gift];
 
 function localizedText(value: { en?: string; bn?: string } | undefined, locale: "en" | "bn") {
   return localizedValue(value, locale);
 }
 
-export function HomeStorefront() {
+export function HomeStorefront({ data }: { data: HomepageData | null }) {
   const { t, locale } = useStore();
-  const [banners, setBanners] = useState<Banner[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [homepageContent, setHomepageContent] = useState<HomepageContent>({ promotions: [], campaign: null });
+  const [banners, setBanners] = useState(data?.banners ?? []);
+  const [categories, setCategories] = useState(data?.categories ?? []);
+  const [homepageContent, setHomepageContent] = useState<HomepageContent>(data?.homepageContent ?? { promotions: [], campaign: null });
+  const [hasOfferProducts, setHasOfferProducts] = useState(data?.hasOfferProducts ?? false);
   const [now, setNow] = useState<number | null>(null);
   const [storeError, setStoreError] = useState(false);
   const [contentError, setContentError] = useState(false);
-  const [hasOfferProducts, setHasOfferProducts] = useState(false);
   useEffect(() => {
+    if (data) return;
     Promise.all([
-      fetch("/api/banners").then((response) => response.ok ? response.json() as Promise<{ items: Banner[] }> : Promise.reject(new Error("Could not load banners"))),
-      fetch("/api/categories").then((response) => response.ok ? response.json() as Promise<{ items: Category[] }> : Promise.reject(new Error("Could not load categories"))),
+      fetch("/api/banners").then((response) => response.ok ? response.json() as Promise<{ items: typeof banners }> : Promise.reject(new Error("Could not load banners"))),
+      fetch("/api/categories").then((response) => response.ok ? response.json() as Promise<{ items: typeof categories }> : Promise.reject(new Error("Could not load categories"))),
     ]).then(([bannerData, categoryData]) => {
       setBanners(bannerData.items ?? []);
       setCategories(categoryData.items ?? []);
     }).catch(() => setStoreError(true));
-  }, []);
+  }, [data]);
   useEffect(() => {
+    if (data) return;
     fetch("/api/homepage-content")
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load homepage content");
@@ -48,8 +49,9 @@ export function HomeStorefront() {
         setHomepageContent(result.content);
       })
       .catch(() => setContentError(true));
-  }, []);
+  }, [data]);
   useEffect(() => {
+    if (data) return;
     let active = true;
     fetch("/api/products?sort=offer&limit=1")
       .then(async (response) => {
@@ -61,7 +63,7 @@ export function HomeStorefront() {
       })
       .catch((reason: unknown) => console.error("Could not check current offers.", reason));
     return () => { active = false; };
-  }, []);
+  }, [data]);
   const campaignEndDate = homepageContent.campaign?.endDate;
   useEffect(() => {
     if (!campaignEndDate) return;
@@ -143,10 +145,10 @@ export function HomeStorefront() {
           : <div className="promo-card" key={`promotion-${index}`}>{card}</div>;
       })}
     </div>}
-    <ProductSection title={t("newProducts")} />
-    <ProductSection title={t("featured")} featured />
-    <ProductSection title={t("bestSeller")} bestSeller hideWhenEmpty />
-      <HomeCategorySections categories={categories} />
+    <ProductSection title={t("newProducts")} initialProducts={data?.products.newest} />
+    <ProductSection title={t("featured")} featured initialProducts={data?.products.featured} />
+    <ProductSection title={t("bestSeller")} bestSeller hideWhenEmpty initialProducts={data?.products.bestSeller} />
+      <HomeCategorySections categories={categories} productsByCategory={data?.products.byCategory} />
     {campaignVisible && homepageContent.campaign && campaignEndDate && remaining > 0 && <section className="sale-banner"><div className="wrap sale-inner"><div>
       <div className="countdown-timer" aria-label={t("campaignCountdown")}>
         <CountdownUnit label={t("countdownDays")} value={Math.floor(remaining / 86_400_000)} />

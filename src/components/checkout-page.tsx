@@ -30,6 +30,11 @@ export function CheckoutPage() {
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [paymentConfigLoading, setPaymentConfigLoading] = useState(true);
   const [paymentConfigError, setPaymentConfigError] = useState("");
+  const [smsOtpEnabled, setSmsOtpEnabled] = useState(false);
+  const [otpStep, setOtpStep] = useState<"idle" | "sent" | "verified">("idle");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpVerificationToken, setOtpVerificationToken] = useState("");
+  const [otpMessage, setOtpMessage] = useState("");
   const [coinConfig, setCoinConfig] = useState<{ balanceCoins: number; minimumRedeemCoins: number; coinsPer1Taka: number; maxRedeemPercentPerOrder: number; canRedeem: boolean } | null>(null);
   const [redeemCoins, setRedeemCoins] = useState(0);
   const [voucherCode, setVoucherCode] = useState("");
@@ -65,12 +70,13 @@ export function CheckoutPage() {
       if (cr) setCoinConfig({ balanceCoins: Number(d?.wallet?.balanceCoins ?? 0), minimumRedeemCoins: Number(cr.minimumRedeemCoins ?? 0), coinsPer1Taka: Number(cr.coinsPer1Taka ?? 0), maxRedeemPercentPerOrder: Number(cr.maxRedeemPercentPerOrder ?? 0), canRedeem: Boolean(d?.canRedeem) });
     }).catch(() => {});
     fetch("/api/checkout/config").then(async (response) => {
-      const data = await response.json() as { paymentMethods?: PaymentMethodItem[]; error?: string };
+      const data = await response.json() as { paymentMethods?: PaymentMethodItem[]; smsOtpEnabled?: boolean; error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load checkout settings.");
       return data;
     }).then((d) => {
       if (!active) return;
       if (Array.isArray(d.paymentMethods)) setPaymentMethods(d.paymentMethods);
+      setSmsOtpEnabled(d.smsOtpEnabled === true);
     }).catch((reason: unknown) => {
       if (active) setPaymentConfigError(reason instanceof Error ? reason.message : "Could not load payment options.");
     }).finally(() => {
@@ -177,11 +183,79 @@ export function CheckoutPage() {
     } catch { setVoucherStatus("error"); setVoucherDiscount(0); setVoucherMessage("Voucher could not be applied."); }
   }
 
+  async function sendOtp() {
+    const phone = addressFields.phone.trim();
+    setError("");
+    setOtpMessage("");
+    if (!/^01[0-9]{9}$/.test(phone)) {
+      setError("Enter a valid Bangladesh mobile number starting with 01 (11 digits).");
+      return;
+    }
+    setBusy(true);
+    let responseStatus = 0;
+    try {
+      const response = await fetch("/api/checkout/otp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone }),
+      });
+      responseStatus = response.status;
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "The verification SMS could not be sent. Please try again later.");
+      setOtpStep("sent");
+      setOtpCode("");
+      setOtpVerificationToken("");
+      setOtpMessage("A six-digit OTP was sent to your mobile. It expires in 5 minutes.");
+    } catch (reason) {
+      if (responseStatus >= 500) {
+        setOtpStep("idle");
+        setOtpCode("");
+        setOtpVerificationToken("");
+      }
+      setOtpMessage(reason instanceof Error ? reason.message : "The verification SMS could not be sent. Please try again later.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyOtp() {
+    const phone = addressFields.phone.trim();
+    setError("");
+    setOtpMessage("");
+    if (!/^01[0-9]{9}$/.test(phone)) {
+      setError("Enter a valid Bangladesh mobile number starting with 01 (11 digits).");
+      return;
+    }
+    if (!/^[0-9]{6}$/.test(otpCode)) {
+      setOtpMessage("Enter the 6-digit OTP sent to your mobile.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/checkout/otp/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, code: otpCode }),
+      });
+      const result = await response.json() as { verificationToken?: string; error?: string };
+      if (!response.ok || !result.verificationToken) throw new Error(result.error || "OTP verification failed. Request a new code and try again.");
+      setOtpVerificationToken(result.verificationToken);
+      setOtpStep("verified");
+      setOtpMessage("Mobile number verified. You can now place your order.");
+    } catch (reason) {
+      setOtpMessage(reason instanceof Error ? reason.message : "OTP verification failed. Request a new code and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
+      if (!/^01[0-9]{9}$/.test(addressFields.phone.trim())) throw new Error("Enter a valid Bangladesh mobile number starting with 01 (11 digits).");
+      if (smsOtpEnabled && (otpStep !== "verified" || !otpVerificationToken)) throw new Error("Verify your mobile number with the OTP before placing your order.");
       const payMethod = selectedPayment;
     if (!payMethod) throw new Error("No payment method is currently available.");
       if (payMethod !== "COD") {
@@ -211,6 +285,7 @@ export function CheckoutPage() {
             notes: addressFields.notes,
             ...(deliveryLocation ? { location: deliveryLocation } : {}),
           },
+          ...(smsOtpEnabled ? { otpVerificationToken } : {}),
           items: checkoutItems.map((line) => ({ productId: line.id, ...(line.variantId ? { variantId: line.variantId } : {}), quantity: line.quantity })),
           paymentMethod: payMethod,
           ...(payMethod !== "COD" ? { paymentTransactionId: paymentTransactionId.trim().toUpperCase(), paymentSenderNumber: paymentSenderNumber.trim(), paymentSenderAccountInfo: paymentSenderAccountInfo.trim() } : {}),
@@ -242,7 +317,21 @@ export function CheckoutPage() {
         {error && <p className="form-error">{error}</p>}
         {customerSignedIn && savedAddresses.length > 0 && <div className="field"><label htmlFor="savedAddress">{t("savedAddresses")}</label><select id="savedAddress" value={savedAddressId} onChange={(e) => { const a = savedAddresses.find((x) => x._id === e.target.value); setSavedAddressId(e.target.value); setDeliveryLocation(null); if (a) setAddressFields((c) => ({ ...c, name: a.name, phone: a.phone, address: a.address })); }}><option value="">{t("newDeliveryAddress")}</option>{savedAddresses.map((a, i) => <option key={a._id ?? i} value={a._id ?? ""}>{a.label || a.name}</option>)}</select></div>}
         <div className="field"><label htmlFor="name">পুরো নাম (Full Name) *</label><input id="name" name="name" autoComplete="name" value={addressFields.name} onChange={(e) => setAddressFields((c) => ({ ...c, name: e.target.value }))} required minLength={2} maxLength={120} /></div>
-        <div className="field"><label htmlFor="phone">ফোন নম্বর (Phone Number) *</label><input id="phone" name="phone" type="tel" autoComplete="tel" value={addressFields.phone} onChange={(e) => setAddressFields((c) => ({ ...c, phone: e.target.value }))} required minLength={6} maxLength={30} /></div>
+        <div className="field"><label htmlFor="phone">ফোন নম্বর (Phone Number) *</label><input id="phone" name="phone" type="tel" inputMode="numeric" autoComplete="tel" value={addressFields.phone} onChange={(e) => { setAddressFields((c) => ({ ...c, phone: e.target.value })); setOtpStep("idle"); setOtpCode(""); setOtpVerificationToken(""); setOtpMessage(""); }} required minLength={11} maxLength={11} pattern="01[0-9]{9}" title="Enter an 11-digit Bangladesh mobile number starting with 01." /></div>
+        {smsOtpEnabled && <div className="field">
+          <span>মোবাইল OTP যাচাই (Mobile OTP verification) *</span>
+          {otpStep === "idle" && <button type="button" className="button-secondary" disabled={busy} onClick={() => void sendOtp()}>{busy ? "Sending OTP…" : "Send OTP"}</button>}
+          {otpStep === "sent" && <>
+            <label htmlFor="checkout-otp">৬ সংখ্যার OTP (6-digit OTP)</label>
+            <input id="checkout-otp" inputMode="numeric" autoComplete="one-time-code" value={otpCode} onChange={(event) => setOtpCode(event.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} pattern="[0-9]{6}" required />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="button-primary" disabled={busy || otpCode.length !== 6} onClick={() => void verifyOtp()}>{busy ? "Verifying…" : "Verify OTP"}</button>
+              <button type="button" className="button-secondary" disabled={busy} onClick={() => void sendOtp()}>Resend OTP</button>
+            </div>
+          </>}
+          {otpStep === "verified" && <p className="form-success" role="status">মোবাইল নম্বর যাচাই সম্পন্ন (Mobile number verified).</p>}
+          {otpMessage && <small className={otpStep === "verified" ? "subtle" : otpStep === "sent" && otpMessage.startsWith("A six-digit") ? "subtle" : "form-error"} role="status">{otpMessage}</small>}
+        </div>}
         <div className="field"><label htmlFor="deliveryArea">ডেলিভারি এলাকা (Delivery Area) *</label><select id="deliveryArea" value={deliveryArea} onChange={(e) => setDeliveryArea(e.target.value as "inside_dhaka" | "outside_dhaka")} required><option value="inside_dhaka">ঢাকার ভেতরে (Inside Dhaka)</option><option value="outside_dhaka">ঢাকার বাইরে (Outside Dhaka)</option></select><small className="subtle">{locale === "bn" ? "সারা বাংলাদেশে বিনামূল্যে ডেলিভারি। ক্যাশ অন ডেলিভারি সুবিধা রয়েছে।" : "Free delivery anywhere in Bangladesh. Cash on Delivery is available."}</small></div>
         <div className="field"><label htmlFor="address">সম্পূর্ণ ঠিকানা (Full Address) *</label><textarea id="address" name="address" autoComplete="street-address" value={addressFields.address} onChange={(e) => { setAddressFields((c) => ({ ...c, address: e.target.value })); setDeliveryLocation(null); }} required minLength={5} maxLength={500} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, থানা/জেলা (House/Holding, Road, Area, Thana/District)" /></div>
         <div className="field">
@@ -276,7 +365,7 @@ export function CheckoutPage() {
             </div> : null}
           </>}
         </fieldset>
-        <button className="button-primary" disabled={busy || paymentConfigLoading || Boolean(paymentConfigError) || enabledMethods.length === 0}>{busy ? t("placingOrder") : `${t("placeOrder")} · ${formatBdt(total)}`}</button>
+        <button className="button-primary" disabled={busy || paymentConfigLoading || Boolean(paymentConfigError) || enabledMethods.length === 0 || (smsOtpEnabled && otpStep !== "verified")}>{busy ? t("placingOrder") : `${t("placeOrder")} · ${formatBdt(total)}`}</button>
       </form>
 
       <aside className="dashboard-card checkout-summary">

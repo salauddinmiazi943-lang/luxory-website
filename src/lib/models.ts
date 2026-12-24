@@ -76,6 +76,16 @@ type ProductContactSettingsRecord = {
   mobileNumbers: string[];
   updatedBy: string;
 };
+type SmsOtpSettingsRecord = {
+  _id?: string;
+  enabled: boolean;
+  senderId: string;
+  messageTemplate: string;
+  orderConfirmationSmsEnabled: boolean;
+  orderConfirmationMessageTemplate: string;
+  encryptedApiKey: string;
+  updatedBy: string;
+};
 type OrderLine = {
   productId: Types.ObjectId; vendorId?: Types.ObjectId; variantId?: Types.ObjectId; variantLabel?: string;
   variantSku?: string; variantAttributeValues?: Record<string, unknown>; variantImages?: string[];
@@ -647,6 +657,39 @@ const productContactSettingsSchema = new Schema({
 }, { timestamps: true });
 export const ProductContactSettings: Model<ProductContactSettingsRecord> = (models.ProductContactSettings as Model<ProductContactSettingsRecord> | undefined)
   || model<ProductContactSettingsRecord>("ProductContactSettings", productContactSettingsSchema);
+const smsOtpSettingsSchema = new Schema<SmsOtpSettingsRecord>({
+  _id: { type: String, default: "sms-otp" },
+  enabled: { type: Boolean, default: false },
+  senderId: { type: String, trim: true, maxlength: 20, default: "" },
+  messageTemplate: { type: String, trim: true, maxlength: 500, default: "Your Luxora verification code is {otp}. It expires in 5 minutes." },
+  orderConfirmationSmsEnabled: { type: Boolean, default: false },
+  orderConfirmationMessageTemplate: { type: String, trim: true, maxlength: 500, default: "ধন্যবাদ, আপনার অর্ডার নিশ্চিত হয়েছে। অর্ডার নম্বর: {orderNumber}, মোট টাকা: ৳{total}।" },
+  encryptedApiKey: { type: String, default: "" },
+  updatedBy: { type: String, trim: true, maxlength: 64, default: "" },
+}, { timestamps: true });
+export const SmsOtpSettings: Model<SmsOtpSettingsRecord> = (models.SmsOtpSettings as Model<SmsOtpSettingsRecord> | undefined)
+  || model<SmsOtpSettingsRecord>("SmsOtpSettings", smsOtpSettingsSchema);
+const smsOtpChallengeSchema = new Schema({
+  _id: { type: String, required: true },
+  codeHash: { type: String, required: true },
+  expiresAt: { type: Date, required: true },
+  attempts: { type: Number, default: 0 },
+  verifiedAt: { type: Date },
+  verifiedTokenHash: { type: String },
+  consumedAt: { type: Date },
+}, { timestamps: true });
+smsOtpChallengeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+export const SmsOtpChallenge = models.SmsOtpChallenge || model("SmsOtpChallenge", smsOtpChallengeSchema);
+const smsOtpRateLimitSchema = new Schema({
+  _id: { type: String, required: true },
+  dayKey: { type: String, required: true },
+  count: { type: Number, required: true, default: 0 },
+  lastSentAt: { type: Date },
+  cleanupAt: { type: Date },
+  sendAllowed: { type: Boolean, default: false },
+}, { versionKey: false });
+smsOtpRateLimitSchema.index({ cleanupAt: 1 }, { expireAfterSeconds: 0 });
+export const SmsOtpRateLimit = models.SmsOtpRateLimit || model("SmsOtpRateLimit", smsOtpRateLimitSchema);
 
 const optionalOfferText = new Schema({
   en: { type: String, trim: true, maxlength: 500, default: "" },

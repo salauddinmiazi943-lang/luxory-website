@@ -14,12 +14,13 @@ import { createDeliveryAccessKey } from "@/lib/delivery-security";
 import { resolveBangladeshAddress } from "@/lib/bangladesh-locations";
 import { geocodeDeliveryAddress } from "@/lib/delivery-geocoding";
 import { recordStockMovements } from "@/lib/stock-movements";
+import { consumeSmsOtp, getSmsOtpConfiguration, hasVerifiedSmsOtp, releaseSmsOtp } from "@/lib/sms-otp";
 
 const PAYMENT_METHODS = ["COD", "BKASH", "NAGAD", "ROCKET", "BANK"] as const;
 
 const schema = z.object({
   customerInfo: z.object({
-    name: z.string().trim().min(2).max(120), phone: z.string().trim().min(6).max(30),
+    name: z.string().trim().min(2).max(120), phone: z.string().trim().regex(/^01[0-9]{9}$/, "Enter a valid 11-digit Bangladesh mobile number."),
     division: z.string().trim().max(120).optional().default(""),
     district: z.string().trim().max(120).optional().default(""),
     upazila: z.string().trim().max(120).optional().default(""),
@@ -47,6 +48,7 @@ const schema = z.object({
   paymentSenderAccountInfo: z.string().trim().max(200).optional().default(""),
   redeemCoins: z.number().int().min(0).max(10000000).optional().default(0),
   voucherCode: z.string().trim().max(40).optional().default(""),
+  otpVerificationToken: z.string().min(32).max(128).optional(),
 }).superRefine((value, context) => {
   if (value.paymentMethod === "COD") return;
   const trx = (value.paymentTransactionId || value.bkashTransactionId || "").trim();
@@ -172,6 +174,13 @@ export async function POST(request: Request) {
       }
     }
     await connectDb();
+    const smsOtpConfiguration = await getSmsOtpConfiguration();
+    if (smsOtpConfiguration.enabled) {
+      if (!parsed.data.otpVerificationToken
+        || !await hasVerifiedSmsOtp(parsed.data.customerInfo.phone, parsed.data.otpVerificationToken)) {
+        return Response.json({ error: "Verify your mobile number with the OTP before placing your order." }, { status: 400 });
+      }
+    }
     const paymentSetting = await PaymentMethodSetting.findOne({ method: parsed.data.paymentMethod }).select("enabled").lean();
     if (paymentSetting?.enabled === false || (!paymentSetting && parsed.data.paymentMethod !== "COD")) {
       return Response.json({ error: "The selected payment method is currently disabled." }, { status: 400 });
@@ -210,6 +219,8 @@ export async function POST(request: Request) {
     });
 
     const reserved: { id: string; variantId?: string; title: string; variantLabel: string; quantity: number; stockAfter: number }[] = [];
+    const otpToken = parsed.data.otpVerificationToken;
+    let otpConsumed = false;
     try {
       for (const line of orderItems) {
         const stockQuery = line.variantId
@@ -262,7 +273,13 @@ export async function POST(request: Request) {
         district: location?.district.name ?? submittedLocation.district,
         division: location?.division.name ?? submittedLocation.division,
       });
-      const order = await Order.create({
+      if (smsOtpConfiguration.enabled && otpToken) {
+        otpConsumed = await consumeSmsOtp(submittedLocation.phone, otpToken);
+        if (!otpConsumed) throw new Error("OTP verification expired or has already been used. Verify your mobile number again.");
+      }
+      let order;
+      try {
+        order = await Order.create({
         customer: customerId,
         customerInfo: {
           ...customerDetails,
@@ -292,7 +309,15 @@ export async function POST(request: Request) {
         paymentMethod,
         ...(paymentMethod !== "COD" ? { payment: { method: paymentMethod.toLowerCase() as "bkash" | "nagad" | "rocket" | "bank", transactionId: trx, senderNumber: senderNum, senderAccountInfo: senderInfo, amount: total, status: "pending" as const } } : {}),
         ...(deliveryAccess ? { delivery: { accessKeyHash: deliveryAccess.hash } } : {}),
-      });
+        });
+      } catch (error) {
+        if (otpConsumed && otpToken) {
+          await releaseSmsOtp(submittedLocation.phone, otpToken);
+          otpConsumed = false;
+        }
+        throw error;
+      }
+      otpConsumed = false;
       if (coinsRedeemed > 0 && customerId) {
         const dec = await UserWallet.updateOne({ userId: customerId, balanceCoins: { $gte: coinsRedeemed } }, { $inc: { balanceCoins: -coinsRedeemed, totalRedeemedCoins: coinsRedeemed } });
         if (!dec.modifiedCount) throw new Error("Insufficient coin balance.");
@@ -309,6 +334,9 @@ export async function POST(request: Request) {
       })));
       return Response.json({ item: { _id: String(order._id) }, ...(deliveryAccess ? { deliveryAccessKey: deliveryAccess.key } : {}) }, { status: 201 });
     } catch (stockError) {
+      if (otpConsumed && otpToken) {
+        await releaseSmsOtp(parsed.data.customerInfo.phone, otpToken);
+      }
       for (const entry of reserved) {
         if (entry.variantId) await Product.updateOne({ _id: entry.id, "variants._id": entry.variantId }, { $inc: { stock: entry.quantity, "variants.$.stock": entry.quantity } });
         else await Product.updateOne({ _id: entry.id }, { $inc: { stock: entry.quantity } });
@@ -321,6 +349,9 @@ export async function POST(request: Request) {
       throw stockError;
     }
   } catch (error) {
+    if (error instanceof Error && error.message.includes("OTP verification")) {
+      return Response.json({ error: error.message }, { status: 400 });
+    }
     if (error instanceof Error && (error.message.includes("stock") || error.message.includes("Stock") || error.message.includes("unavailable") || error.message.includes("changed during checkout") || error.message.includes("Minimum order quantity"))) {
       return Response.json({ error: error.message }, { status: 409 });
     }
