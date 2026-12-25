@@ -21,6 +21,7 @@ import { AdminWhatsAppSettings } from "@/components/admin-whatsapp-settings";
 import { AdminSmsSettings } from "@/components/admin-sms-settings";
 import { AdminDeliveryTracking } from "@/components/admin-delivery-tracking";
 import { isVideoMediaUrl } from "@/lib/media";
+import { productImageUrl } from "@/lib/cloudinary-image";
 import {
   ADMIN_DASHBOARD_REGISTRY,
   ADMIN_PERMISSION_OPTIONS,
@@ -114,9 +115,51 @@ const SETTINGS_MENU_ITEMS: string[] = ADMIN_DASHBOARD_REGISTRY
   .filter((feature) => feature.group === "settings")
   .map((feature) => feature.label);
 
-async function fetchDashboard(url: string) {
+const DASHBOARD_CACHE_TTL = 15_000;
+const dashboardResponseCache = new Map<string, {
+  storedAt: number;
+  body: string;
+  status: number;
+  statusText: string;
+  headers: [string, string][];
+}>();
+
+async function fetchDashboard(url: string, userId?: string, forceRefresh = false) {
+  const cacheKey = userId ? `${userId}:${url}` : undefined;
+  if (cacheKey && !forceRefresh) {
+    const cached = dashboardResponseCache.get(cacheKey);
+    if (cached && Date.now() - cached.storedAt < DASHBOARD_CACHE_TTL) {
+      return new Response(cached.body, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers: cached.headers,
+      });
+    }
+    if (cached) dashboardResponseCache.delete(cacheKey);
+  }
+
   try {
-    return await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(15_000),
+      ...(userId ? { cache: "no-store" as const } : {}),
+    });
+    if (cacheKey && response.status === 200) {
+      const body = await response.clone().text();
+      if (body.length <= 512_000) {
+        dashboardResponseCache.set(cacheKey, {
+          storedAt: Date.now(),
+          body,
+          status: response.status,
+          statusText: response.statusText,
+          headers: Array.from(response.headers.entries()),
+        });
+        if (dashboardResponseCache.size > 32) {
+          const oldestKey = dashboardResponseCache.keys().next().value;
+          if (oldestKey) dashboardResponseCache.delete(oldestKey);
+        }
+      }
+    }
+    return response;
   } catch (reason) {
     if (reason instanceof Error && reason.name === "TimeoutError") {
       throw new Error("The server took too long to respond. Check the database connection and try again.");
@@ -179,7 +222,6 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
   const [notice, setNotice] = useState("");
   const [imageUploadInfo, setImageUploadInfo] = useState("");
   const [imageOptimizationSettings, setImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_IMAGE_OPTIMIZATION_SETTINGS);
-  const [productImageOptimizationSettings, setProductImageOptimizationSettings] = useState<ImageOptimizationSettings>(DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS);
   const [busy, setBusy] = useState(false);
   const [image, setImage] = useState("");
   const [images, setImages] = useState<string[]>([]);
@@ -265,7 +307,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     || !activeTableFeature?.actions.length
     || can(`${activeTableFeature.key}.view`);
 
-  const load = useCallback(async (target: string) => {
+  const load = useCallback(async (target: string, forceRefresh = false) => {
     setError(""); setNotice("");
     if (kind === "admin" && user?.role === "admin") {
       const feature = ADMIN_DASHBOARD_REGISTRY.find((entry) => entry.label === target);
@@ -280,13 +322,16 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     try {
       if (target === "Overview") {
         if (kind === "admin") {
-          const response = await fetchDashboard("/api/admin/summary");
+          const response = await fetchDashboard("/api/admin/summary", user?.id, forceRefresh);
           const data = await readJson(response, "summary");
           if (!response.ok) throw new Error(errorText(data) || "Could not load dashboard");
           setCounts(toCountRecord(data));
           setOverviewDetails(data);
         } else {
-          const [products, orders] = await Promise.all([fetchDashboard("/api/products?limit=1"), fetchDashboard("/api/orders")]);
+          const [products, orders] = await Promise.all([
+            fetchDashboard("/api/products?limit=1", user?.id, forceRefresh),
+            fetchDashboard("/api/orders", user?.id, forceRefresh),
+          ]);
           const productData = await readJson(products, "products").catch((): Json => ({}));
           const orderData = await readJson(orders, "orders").catch((): Json => ({}));
           setCounts({ products: toCount(productData.total), bookings: Array.isArray(orderData.items) ? orderData.items.length : 0 });
@@ -300,7 +345,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       if (target === "Homepage Content") { setItems([]); return; }
       if (target === "WhatsApp Settings") { setItems([]); return; }
       if (target === "Categories") {
-        const response = await fetchDashboard("/api/categories?all=true");
+        const response = await fetchDashboard("/api/categories?all=true", user?.id, forceRefresh);
         const data = await readJson(response, "categories");
         if (!response.ok) throw new Error(errorText(data) || "Could not load categories");
         const list = Array.isArray(data.items) ? (data.items as Category[]) : [];
@@ -316,7 +361,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         "Delivery staff": "/api/admin/delivery-staff/accounts",
         "Product reviews": "/api/admin/product-comments",
       };
-      const response = await fetchDashboard(endpoints[target] ?? "");
+      const response = await fetchDashboard(endpoints[target] ?? "", user?.id, forceRefresh);
       const _safeText_data = await response.text(); let data: { items?: Item[]; error?: string; total?: number; pages?: number } = {};
       try { data = _safeText_data ? JSON.parse(_safeText_data) : {}; } catch { data = { error: _safeText_data?.startsWith("<") ? "Server returned an invalid response." : "Invalid server response" }; }
       if (!response.ok) throw new Error(data.error || "Could not load this section");
@@ -334,7 +379,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       setItems(data.items ?? []);
       if (target === "Products" || target === "My products") {
         if (kind === "vendor") {
-          const permissionResponse = await fetchDashboard("/api/vendor/product-permissions");
+          const permissionResponse = await fetchDashboard("/api/vendor/product-permissions", user?.id, forceRefresh);
           const permissionData = await readJson(permissionResponse, "vendor product permissions");
           const permissions = permissionData.permissions;
           if (!permissionResponse.ok) throw new Error(errorText(permissionData) || "Could not load vendor product permissions");
@@ -363,7 +408,10 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
             && allowedCategoryIds.includes(current)
             && !deniedCategoryIds.includes(current) ? current : "");
         } else {
-          const [categoriesResponse, vendorsResponse] = await Promise.all([fetchDashboard("/api/categories?all=true"), fetchDashboard("/api/admin/vendors")]);
+          const [categoriesResponse, vendorsResponse] = await Promise.all([
+            fetchDashboard("/api/categories?all=true", user?.id, forceRefresh),
+            fetchDashboard("/api/admin/vendors", user?.id, forceRefresh),
+          ]);
           try { if (categoriesResponse.ok) { const ct = await categoriesResponse.text(); setCategories((ct ? JSON.parse(ct) : {}).items ?? []); } } catch {}
           try { if (vendorsResponse.ok) { const vt = await vendorsResponse.text(); setVendors((vt ? JSON.parse(vt) : {}).items ?? []); } } catch {}
         }
@@ -544,7 +592,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       }
       const savedItem = (result as { item?: Item }).item;
       formElement.reset(); setImage(""); setImages([]); setBannerMedia([]); setProductVariants([]); setProductUnit("piece"); setSelectedProductCategory(""); setSelectedPermissions([]); setCategoryAttributes([]);
-      await load(tab);
+      await load(tab, true);
       if (tab === "Banners") {
         if (!savedItem?._id) {
           setNotice("Banner request succeeded, but the saved banner could not be confirmed. Refresh and check the banner list.");
@@ -574,8 +622,11 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
           continue;
         }
         try {
-          const settings = purpose === "banner-media" ? imageOptimizationSettings : multiple ? productImageOptimizationSettings : imageOptimizationSettings;
-          const result = await optimizeImage(file, settings);
+          const settings = purpose === "banner-media"
+            ? imageOptimizationSettings
+            : multiple ? DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS : imageOptimizationSettings;
+          const isProductImage = multiple && purpose !== "banner-media";
+          const result = await optimizeImage(file, settings, isProductImage ? 0.8 : undefined);
           uploadFiles.push(result.file);
           sizeSummaries.push(`${file.name}: ${formatFileSize(file.size)} → ${formatFileSize(result.file.size)}. ${result.message}`);
         } catch (reason) {
@@ -584,7 +635,8 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
         }
       }
       setImageUploadInfo(sizeSummaries.join(" "));
-      const results = await Promise.allSettled(uploadFiles.map((file) => uploadToCloudinary(file, purpose)));
+      const uploadPurpose = purpose ?? (multiple ? "product-image" : undefined);
+      const results = await Promise.allSettled(uploadFiles.map((file) => uploadToCloudinary(file, uploadPurpose)));
       const urls = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       if (multiple && purpose === "banner-media") setBannerMedia((current) => [...current, ...urls]);
       else if (multiple) setImages((current) => [...current, ...urls]);
@@ -639,7 +691,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
       const _safeText_result = await response.text(); let result: { error?: string; temporaryPassword?: string; keptInactive?: string[]; notificationError?: string } = {};
       try { result = _safeText_result ? JSON.parse(_safeText_result) : {}; } catch { result = { error: _safeText_result?.startsWith("<") ? "Server returned an invalid response." : "Invalid server response" }; }
       if (!response.ok) throw new Error(result.error || "Could not update");
-      await load(tab);
+      await load(tab, true);
       if (result.notificationError) {
         setError(result.notificationError);
       } else setNotice(result.temporaryPassword
@@ -659,7 +711,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
     const failure = await update("/api/products/recycle-bin", "POST", { ids });
     setSelectedDeletedProducts([]);
     if (failure) {
-      await load(tab);
+      await load(tab, true);
       setError(failure);
     }
   }
@@ -926,7 +978,7 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
                   </div>)}
                 </div>}
                 {user?.role !== "vendor" && <div className="field"><label>Vendor (optional)</label><select name="vendor" defaultValue=""><option value="">Store product</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} · {vendor.email}</option>)}</select></div>}
-                <div className="field wide"><label>Product images (up to 12)</label><small className="subtle">Product pictures are automatically resized and compressed before upload; you can adjust the defaults below.</small><ImageUploadSettings idPrefix="dashboard-product-images" value={productImageOptimizationSettings} onChange={setProductImageOptimizationSettings} disabled={busy || Boolean(pendingProductImages)} /><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input type="file" accept="image/*" multiple disabled={busy || Boolean(pendingProductImages)} onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={url} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
+                <div className="field wide"><label>Product images (up to 12)</label><small className="subtle">Product images are converted to WebP at quality 80 and resized to a maximum width of 1200 px. Thumbnails load as smaller versions.</small><small className="subtle">Select multiple pictures at once: use Ctrl/Shift on a computer or long-press to select on a phone. You can also add more pictures later, up to 12 total.</small><input type="file" accept="image/*" multiple disabled={busy || Boolean(pendingProductImages)} onChange={(event) => uploadFile(event, true)} />{imageUploadInfo && <small className="subtle" role="status">{imageUploadInfo}</small>}{images.length > 0 && <><small className="subtle">{images.length} image(s) uploaded</small><div className="product-image-previews">{images.map((url, index) => <div className="product-image-preview" key={url}><Image src={productImageUrl(url, 240)} alt={`Uploaded product ${index + 1}`} width={224} height={176} unoptimized /><button type="button" aria-label={`Remove product image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))}>Remove</button></div>)}</div></>}</div>
                 {user?.role !== "vendor" && <><label className="admin-check"><input type="checkbox" name="active" defaultChecked /> Active</label><label className="admin-check"><input type="checkbox" name="featured" /> Featured</label></>}
               </>}
               {tab === "Admin users" && <>
@@ -941,10 +993,10 @@ export function Dashboard({ kind }: { kind: "admin" | "vendor" }) {
               <button className="button-primary wide" disabled={busy || Boolean(pendingProductImages) || (tab === "My products" && user?.role === "vendor" && !canAddVendorProduct)}>{busy ? "Saving…" : tab === "Admin users" ? "Create sub-admin" : tab === "Delivery staff" ? "Create delivery staff account" : `Add ${tab === "My products" ? "product" : tab.slice(0, -1)}`}</button>
             </form>}
             {tab === "Offers" ? <OfferManager canView={can("offers.view")} canAdd={can("offers.add")} canEdit={can("offers.edit")} canDelete={can("offers.delete")} legacyContent={items.length > 0
-              ? <details className="legacy-offer-manager"><summary>Existing featured offer cards</summary><p className="subtle">These older single-card offers are kept separate from the new category menus.</p><div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div></details>
+              ? <details className="legacy-offer-manager"><summary>Existing featured offer cards</summary><p className="subtle">These older single-card offers are kept separate from the new category menus.</p><div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={(target) => load(target, true)} /></div></details>
               : null} />
               : canViewTable
-                ? <div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={load} /></div>
+                ? <div className="data-table-wrap"><DataTable tab={tab} items={items} update={update} can={can} categories={categories} vendors={vendors} userRole={user?.role ?? ""} userId={user?.id ?? ""} setError={setError} setNotice={setNotice} showAddForm={showAddForm} setShowAddForm={setShowAddForm} newOffer={newOffer} setNewOffer={setNewOffer} load={(target) => load(target, true)} /></div>
                 : <p className="subtle">View permission is not enabled for this section. Permitted add actions remain available above.</p>}
           </>}
       </section>
@@ -2185,7 +2237,7 @@ function ProductRecoveryBin({
               return <tr key={item._id}>
                 <td>{canRestore && <input type="checkbox" aria-label={`Select ${productName}`} checked={selectedIds.includes(item._id)} onChange={(event) => onSelectionChange(event.target.checked ? [...selectedIds, item._id] : selectedIds.filter((id) => id !== item._id))} />}</td>
                 <td><div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 180 }}>
-                  {imageUrl ? <Image src={imageUrl} alt="" width={48} height={48} unoptimized style={{ objectFit: "contain", borderRadius: 4, background: "#f8f7f2" }} /> : <span className="subtle">No image</span>}
+                  {imageUrl ? <Image src={productImageUrl(imageUrl, 96)} alt="" width={48} height={48} unoptimized style={{ objectFit: "contain", borderRadius: 4, background: "#f8f7f2" }} /> : <span className="subtle">No image</span>}
                   <strong>{productName}</strong>
                 </div></td>
                 <td>{categoryName}</td>

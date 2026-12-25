@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ImageUploadSettings } from "@/components/image-upload-settings";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
 import {
-  DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS,
+  DEFAULT_MEDIA_IMAGE_OPTIMIZATION_SETTINGS,
   formatFileSize,
   optimizeImage,
   type ImageOptimizationSettings,
@@ -92,7 +92,7 @@ export function OfferManager({ legacyContent, canView = true, canAdd = true, can
   const [productCategoryId, setProductCategoryId] = useState("");
   const [editingProductId, setEditingProductId] = useState("");
   const [productDraft, setProductDraft] = useState<OfferProduct | null>(null);
-  const [imageSettings, setImageSettings] = useState<ImageOptimizationSettings>(DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS);
+  const [imageSettings, setImageSettings] = useState<ImageOptimizationSettings>(DEFAULT_MEDIA_IMAGE_OPTIMIZATION_SETTINGS);
   const [uploadInfo, setUploadInfo] = useState("");
 
   useEffect(() => {

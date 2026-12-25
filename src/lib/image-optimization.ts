@@ -16,6 +16,12 @@ export const DEFAULT_IMAGE_OPTIMIZATION_SETTINGS: ImageOptimizationSettings = {
 };
 
 export const DEFAULT_PRODUCT_IMAGE_OPTIMIZATION_SETTINGS: ImageOptimizationSettings = {
+  maxWidth: "1200",
+  maxHeight: "",
+  targetKilobytes: "",
+};
+
+export const DEFAULT_MEDIA_IMAGE_OPTIMIZATION_SETTINGS: ImageOptimizationSettings = {
   maxWidth: "1600",
   maxHeight: "1600",
   targetKilobytes: "500",
@@ -46,6 +52,7 @@ export function formatFileSize(bytes: number) {
 export async function optimizeImage(
   file: File,
   settings: ImageOptimizationSettings,
+  outputQuality = 0.86,
 ): Promise<ImageOptimizationResult> {
   const widthSetting = readPositiveNumber(settings.maxWidth);
   const heightSetting = readPositiveNumber(settings.maxHeight);
@@ -88,7 +95,7 @@ export async function optimizeImage(
     }
 
     const canvas = document.createElement("canvas");
-    let quality = 0.86;
+    let quality = outputQuality;
     let blob: Blob | null = null;
     for (let attempt = 0; attempt < 28; attempt++) {
       canvas.width = outputWidth;

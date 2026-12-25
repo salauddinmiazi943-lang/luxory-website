@@ -7,6 +7,7 @@ import { ProductDetail, type ProductDetailData } from "@/components/product-deta
 import { canonicalSiteUrl, SERVER_SITE_CONFIG } from "@/config/server";
 import { formatBdt, resolveProductPricing } from "@/lib/pricing";
 import { normalizeStoreCopy, sanitizeProductDescription } from "@/lib/localization";
+import { productImageUrl } from "@/lib/cloudinary-image";
 
 type ProductPageProps = { params: Promise<{ slug: string }> };
 type ProductRecord = {
@@ -85,13 +86,13 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
       description,
       type: "website",
       ...(canonical ? { url: canonical } : {}),
-      ...(product?.images?.[0] ? { images: [{ url: product.images[0], alt: name }] } : {}),
+      ...(product?.images?.[0] ? { images: [{ url: productImageUrl(product.images[0]), alt: name }] } : {}),
     },
     twitter: {
       card: "summary_large_image",
       title: `${name} | Luxora Global Trade`,
       description,
-      ...(product.images?.[0] ? { images: [{ url: product.images[0], alt: name }] } : {}),
+      ...(product.images?.[0] ? { images: [{ url: productImageUrl(product.images[0]), alt: name }] } : {}),
     },
   };
 }

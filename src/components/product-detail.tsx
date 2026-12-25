@@ -11,6 +11,7 @@ import { isValidQuantity, quantityStep, unitLabel } from "@/lib/product-units";
 import { formatBdt, resolveProductPricing, resolveVariantPricing } from "@/lib/pricing";
 import { localizedValue, normalizeStoreCopy, sanitizeProductDescription } from "@/lib/localization";
 import { uploadToCloudinary } from "@/lib/cloudinary-client";
+import { productImageUrl } from "@/lib/cloudinary-image";
 
 export type ProductDetailData = ProductView & {
   description?: { en: string; bn?: string };
@@ -192,7 +193,7 @@ export function ProductDetail({ slug, initialProduct }: { slug: string; initialP
         <div
           className={`detail-art${detailZoomed ? " is-zoomed" : ""}`}
         >
-          {image ? <Image key={image} src={image} alt={`${name} - image ${selectedImageIndex + 1}`} width={800} height={800} sizes="(max-width: 900px) 100vw, 50vw" unoptimized loading="eager" style={{ width: "100%", height: "100%", objectFit: "contain", borderRadius: 5, background: "var(--image-bg)" }} /> : "◉"}
+          {image ? <Image key={image} src={productImageUrl(image)} alt={`${name} - image ${selectedImageIndex + 1}`} width={800} height={800} sizes="(max-width: 900px) 100vw, 50vw" unoptimized loading="eager" style={{ width: "100%", height: "100%", objectFit: "contain", borderRadius: 5, background: "var(--image-bg)" }} /> : "◉"}
           <button
             type="button"
             className="detail-zoom-toggle"
@@ -210,10 +211,10 @@ export function ProductDetail({ slug, initialProduct }: { slug: string; initialP
           </>}
         </div>
         {images.length > 1 && <div className="detail-gallery-thumbs" aria-label="Product images">
-          {images.map((url, index) => <button type="button" key={`${url}-${index}`} className={index === selectedImageIndex ? "active" : ""} aria-label={`Show product image ${index + 1}`} aria-current={index === selectedImageIndex ? "true" : undefined} onClick={() => selectProductImage(index)}><Image src={url} alt="" width={80} height={80} unoptimized /></button>)}
+          {images.map((url, index) => <button type="button" key={`${url}-${index}`} className={index === selectedImageIndex ? "active" : ""} aria-label={`Show product image ${index + 1}`} aria-current={index === selectedImageIndex ? "true" : undefined} onClick={() => selectProductImage(index)}><Image src={productImageUrl(url, 160)} alt="" width={80} height={80} unoptimized /></button>)}
         </div>}
         {detailZoomed && image && <div id="product-detail-zoom-preview" className="detail-zoom-preview" aria-hidden="true">
-          <Image src={image} alt="" width={800} height={800} unoptimized draggable={false} />
+          <Image src={productImageUrl(image)} alt="" width={800} height={800} unoptimized draggable={false} />
         </div>}
       </div>
       <div className="detail-copy">

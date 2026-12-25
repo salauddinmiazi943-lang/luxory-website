@@ -8,6 +8,7 @@ import { Heart } from "lucide-react";
 import { useStore, type WishlistItem } from "@/components/store-context";
 import { formatBdt, resolveProductPricing } from "@/lib/pricing";
 import { localizedValue, normalizeStoreCopy } from "@/lib/localization";
+import { productImageUrl } from "@/lib/cloudinary-image";
 
 export type ProductView = {
   _id?: string; id?: string; slug: string; title: { en: string; bn?: string }; name?: string;
@@ -42,7 +43,7 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
   useEffect(() => {
     if (images.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const preload = new window.Image();
-    preload.src = images[(imageIndex + 1) % images.length];
+    preload.src = productImageUrl(images[(imageIndex + 1) % images.length], 360);
   }, [imageIndex, images]);
   const image = images[imageIndex] ?? images[0];
   const variants = Array.isArray(product.variants) ? product.variants : [];
@@ -70,10 +71,10 @@ export function ProductCard({ product, index = 0 }: { product: ProductView; inde
             exit={{ opacity: 0 }}
             transition={{ duration: 1.8, ease: "easeInOut" }}
           >
-            <Image src={image} alt="" fill unoptimized sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" />
+            <Image src={productImageUrl(image, 360)} alt="" fill unoptimized sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" />
           </motion.div>
         </AnimatePresence>
-      </div> : image ? <Image src={image} alt="" fill unoptimized sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" /> : <span className="product-placeholder">{icons[index % icons.length]}</span>}
+      </div> : image ? <Image src={productImageUrl(image, 360)} alt="" fill unoptimized sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw" /> : <span className="product-placeholder">{icons[index % icons.length]}</span>}
       {pricing.discountPercent > 0 ? <span className="sale-tag">{pricing.discountPercent}% OFF</span> : null}
       {stock <= 0 ? <span className="sale-tag" style={{ left: "auto", right: 10, background: "var(--primary-dark)", color: "var(--primary-text)" }}>{t("outOfStock")}</span> : null}
     </Link>

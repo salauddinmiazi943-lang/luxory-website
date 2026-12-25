@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
   if (!cloudName || !apiKey || !apiSecret) return Response.json({ error: "Media uploads are not configured" }, { status: 503 });
   const timestamp = Math.floor(Date.now() / 1000);
-  const folder = purpose === "vendor-document" ? "eshop/vendor-documents" : purpose === "product-review" ? "eshop/product-reviews" : purpose === "banner-media" ? "eshop/banners" : purpose === "offer-media" ? "eshop/offers" : "eshop";
+  const folder = purpose === "vendor-document" ? "eshop/vendor-documents" : purpose === "product-review" ? "eshop/product-reviews" : purpose === "product-image" ? "eshop/product-images" : purpose === "banner-media" ? "eshop/banners" : purpose === "offer-media" ? "eshop/offers" : "eshop";
   const allowedFormats = purpose === "vendor-document" ? "pdf,jpg,jpeg,png,webp" : purpose === "banner-media" || purpose === "offer-media" ? "jpg,jpeg,png,webp,mp4,webm" : "jpg,jpeg,png,webp";
   const signature = createHash("sha1").update(`allowed_formats=${allowedFormats}&folder=${folder}&timestamp=${timestamp}${apiSecret}`).digest("hex");
   return Response.json({ cloudName, apiKey, timestamp, folder, signature, allowedFormats });
